@@ -1,0 +1,61 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>突破回踩观察簿</title>
+<style>
+body{background:#eff3f5;color:#163349;font:15px/1.7 "Microsoft YaHei",sans-serif;margin:0}main{max-width:1160px;margin:25px auto;padding:0 16px}header,nav,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:21px}small,p{color:#536c7b}section{background:white;border:1px solid #dae4e8;padding:19px;border-radius:14px;margin:15px 0}button,select,input{background:white;color:inherit;font:inherit;border:1px solid #cbd7df;border-radius:7px;padding:5px 9px;cursor:pointer}input{width:130px}nav{gap:8px;justify-content:flex-start}.good{color:#0c7955}.bad{color:#ae493e}.tag{background:#edf4f7;padding:4px 10px;border-radius:7px}aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;margin:13px 0}aside div{border-top:2px solid #e1ebef;padding:9px;background:#f8fafb}b{display:block}svg{width:100%;display:block}svg text{font-size:13px;fill:#38556b}#hint{min-height:25px}#out{font-weight:bold}button:hover{background:#eff6fc}
+</style><main><header><div><small>第九阶段　 /　日线与 60 分钟　 /　只读历史研究</small><h1>突破回踩观察簿</h1></div><button id="compare">切换同日对照案例</button></header>
+<p>按每次确认查看同一前高能否继续守住。先查看当时可见的价格和量能，再揭示后续 20 个交易日。</p>
+<section><nav><select id="kind"><option value="">全部确认</option><option>首确认</option><option>再确认</option><option>再回踩</option></select><select id="screen"><option value="">全部条件</option><option>三项共振</option><option>持续收缩</option><option>趋势初期</option><option>绿市</option><option>红市</option></select><input id="q" placeholder="代码或日期"><button id="prev">上一条</button><select id="pick"></select><button id="next">下一条</button></nav></section>
+<section id="body"><div class="row"><h2 id="title"></h2><span id="facts" class="tag"></span></div><aside id="metrics"></aside><svg id="plot" viewBox="0 0 1100 435"></svg><div id="hint"></div><div class="row"><button id="show">揭示后续</button><span id="out"></span></div></section>
+<section><b>怎样复盘</b><p>蓝线为突破，橙线为首次小时转强，紫线为本条确认日，若重合只画紫线。虚线为 60 日前高，绿线为 20 日均线，量柱以突破日为 100%。浅绿底为前一收盘高于上行的 10 日线，浅红底为其余。隐藏后续时只画昨日以前和昨日的完整日线，三角为本日 13 点模拟价。</p><p>三项共振要求突破后完整交易日的均量与平均高低差都低于突破日、不同时间段的前高重合、转强前一根小时线量价收缩。持续收缩另要求有至少四个完整回踩日，后半段均量和平均高低差都低于前半。前高按此前 1–20、21–60、61–120 日独立计算。</p><p>仅展示主数据中可观察后续 20 日并符合 13 点模拟入场条件的信号。价格按入场日等价折算。再确认可来自同一轮整理，再回踩要求曾重新离开止损带后返回。每条独立展示，未按持仓和每日风险筛选，不能累加为组合收益。1R 为模拟价与前高之差，次日起算，破位当天不计达标。</p></section></main>
+<script>
+const data=PAYLOAD, $=s=>document.getElementById(s),pick=$('pick')
+let rows=[],visible=false,focus,dx
+function filter(){
+ const kind=$('kind').value,sel=$('screen').value,q=$('q').value.trim()
+ rows=data.filter(v=>(!kind||kind===v.kind)&&(!sel||({'三项共振':v.pull&&v.levels>=2&&v.dry,'持续收缩':v.seq,'趋势初期':v.stage==='early','绿市':v.market,'红市':!v.market})[sel])&&(v.sym.includes(q)||v.date.includes(q)||v.d0.includes(q)))
+ pick.replaceChildren();rows.forEach((v,i)=>pick.add(new Option((i+1)+' / '+rows.length+'　'+v.date+'　'+v.sym,i)))
+ choose(0)
+}
+function choose(i){
+ $('body').hidden=!rows.length
+ if(!rows.length){pick.add(new Option('无匹配信号',''));return}
+ pick.selectedIndex=(i+rows.length)%rows.length;visible=false;render()
+}
+function render(){
+ const v=rows[pick.selectedIndex];focus=v
+ const stage={early:'初期',middle:'中期',late:'成熟期',flat:'未转强',unknown:'不足判定'},tm=['10:30','11:30','14:00','15:00'],num=n=>n==null?'—':n+'%'
+ $('title').textContent=v.sym+'　'+v.date+' '+tm[v.t]+'　'+v.kind
+ $('facts').textContent=(v.market?'绿市':'红市')+' · '+stage[v.stage]+' · 价格距昨日 20 日线（昨收） '+v.dist+'%'
+ const card=(name,val,tip,good)=>'<div><small>'+name+'</small><b class="'+(good?'good':'')+'">'+val+'</b><small>'+tip+'</small></div>'
+ $('metrics').innerHTML=card('突破后平均量 / 振幅',num(v.vr)+' / '+num(v.ar),v.pull?'相对于突破日双收缩':'双收缩未确认',v.pull)+card('后半段 / 前半段',v.ratio.map(num).join(' / '),v.seq?'进一步收缩':'未确认或样本不足',v.seq)+card('独立区间前高',v.highs.map(n=>n??'—').join(' · '),v.levels+' 段接近前高 '+v.pivot,v.levels>=2)+card('转强前一根 60 分钟',v.dry?'量价收缩':'未同步收缩','首次 '+v.first+' '+tm[v.ft],v.dry)
+ const a=v.bars.slice(0,visible?v.bars.length:v.j),lo=Math.min(v.pivot,...a.map(b=>Math.min(b[3],b[6])))*.98,hi=Math.max(v.entry,...a.map(b=>b[2]))*1.025,mv=Math.max(...a.map(b=>b[5]))
+ dx=996/(visible?a.length:a.length+1)
+ const X=i=>74+(i+.5)*dx,Y=n=>318-(n-lo)*281/(hi-lo),line=(x,y,u,z,c,w=1,d='')=>'<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+z+'" stroke="'+c+'" stroke-width="'+w+'" stroke-dasharray="'+d+'"/>',txt=(x,y,s)=>'<text x="'+x+'" y="'+y+'">'+s+'</text>'
+ let svg=''
+ a.forEach((b,i)=>svg+='<rect x="'+(X(i)-dx/2)+'" y="33" width="'+(dx+.3)+'" height="285" fill="'+(b[7]?'#e4f5ed':'#fbe8e5')+'"/>')
+ for(let i=0;i<5;i++){let p=lo+i*(hi-lo)/4;svg+=txt(8,Y(p)+4,p.toFixed(2))+line(74,Y(p),1070,Y(p),'white')}
+ a.forEach(([day,o,h,l,c,vol,ma],i)=>{
+ let x=X(i),w=dx*.56,y=Y(Math.max(o,c)),height=Math.max(1,Math.abs(Y(c)-Y(o)))
+ svg+=line(x,Y(h),x,Y(l),'#162f45')+'<rect x="'+(x-w/2)+'" y="'+y+'" width="'+w+'" height="'+height+'" fill="'+(c>=o?'#162f45':'white')+'" stroke="#162f45"/>'
+ if(i)svg+=line(X(i-1),Y(a[i-1][6]),x,Y(ma),'#138657',1.5)
+ svg+=line(x,404,x,404-69*vol/mv,i===v.a?'#315bab':'#93abba',w)
+ if(i%Math.ceil(a.length/9)===0)svg+=txt(x-18,427,day.slice(5))
+ })
+ svg+=line(74,Y(v.pivot),1070,Y(v.pivot),'#b54b39',1.8,'6 4')+txt(10,377,'成交量')
+ for(let [i,t,c,y] of [[v.a,'突破','#315bab',15],[v.i,'首次','#ac681a',30],[v.j,'本次','#843d9a',15]]){
+ if(i===v.j&&t==='首次')continue
+ svg+=line(X(i),34,X(i),405,c,1.6,'4 4')+txt(X(i)-15,y,t)
+ }
+ let x=X(v.j),y=Y(v.entry)
+ $('plot').innerHTML=svg+'<path fill="#843d9a" d="M'+x+' '+(y-7)+'l-7 13h14z"/>'
+ $('hint').textContent='13 点模拟价 '+v.entry+'　｜　前高 '+v.pivot+'　｜　止损距离 '+(100*(1-v.pivot/v.entry)).toFixed(2)+'%　｜　突破日 '+v.d0
+ $('show').textContent=visible?'隐藏后续':'揭示后续 20 日'
+ $('out').textContent=visible?((v.hits[2]?'两日内破位':'前两日守住')+'　·　'+(v.hits[1]?'先到 3R':v.hits[0]?'先到 1R，未到 3R':'未先到 1R')):''
+}
+function jump(sym){
+ $('kind').value='';$('q').value='';$('screen').value='';filter();choose(rows.findIndex(v=>v.d0==='2024-09-30'&&v.sym===sym&&v.kind==='再回踩'))
+}
+$('kind').onchange=$('screen').onchange=$('q').oninput=filter;pick.onchange=()=>choose(pick.selectedIndex)
+$('prev').onclick=()=>choose(pick.selectedIndex-1);$('next').onclick=()=>choose(pick.selectedIndex+1)
+$('show').onclick=()=>{visible=!visible;render()};$('compare').onclick=()=>jump(focus?.sym==='300444'?'601966':'300444')
+jump('300444')
+</script></html>

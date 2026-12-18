@@ -1,0 +1,500 @@
+{
+  "meta": {
+    "source_rows": 40436,
+    "stocks": 4619,
+    "enriched_rows": 40436,
+    "params": {
+      "H": 60,
+      "R": 2,
+      "GAP": 3,
+      "LOOKBACK": 60,
+      "SEED": 20261113
+    }
+  },
+  "ladder": {
+    "A_d69_clean": {
+      "LLmin": {
+        "n": 1161,
+        "hit10": 39.62,
+        "width": 25.57,
+        "stopped": 14.04,
+        "r_trail": 0.0249,
+        "hold": 33.0,
+        "pnl": 0.149,
+        "pnl_med": -6.087,
+        "pnl_pos": 35.92,
+        "pnl_trim": -0.825
+      },
+      "LLreal": {
+        "n": 1161,
+        "hit10": 39.62,
+        "width": 19.68,
+        "stopped": 27.56,
+        "r_trail": 0.0248,
+        "hold": 31.0,
+        "pnl": 0.048,
+        "pnl_med": -5.534,
+        "pnl_pos": 34.54,
+        "pnl_trim": -0.731
+      },
+      "LLlast": {
+        "n": 1161,
+        "hit10": 39.62,
+        "width": 13.19,
+        "stopped": 49.96,
+        "r_trail": 0.0198,
+        "hold": 26.0,
+        "pnl": -0.105,
+        "pnl_med": -5.119,
+        "pnl_pos": 31.7,
+        "pnl_trim": -0.977
+      },
+      "LLconsol": {
+        "n": 1161,
+        "hit10": 39.62,
+        "width": 6.61,
+        "stopped": 77.0,
+        "r_trail": 0.0518,
+        "hold": 14.0,
+        "pnl": -0.008,
+        "pnl_med": -5.259,
+        "pnl_pos": 23.94,
+        "pnl_trim": -0.775
+      },
+      "NRL": {
+        "n": 1161,
+        "hit10": 39.62,
+        "width": 6.61,
+        "stopped": 77.0,
+        "r_trail": 0.0518,
+        "hold": null,
+        "pnl": -0.008,
+        "pnl_med": -5.259,
+        "pnl_pos": 23.94,
+        "pnl_trim": -0.775
+      },
+      "HL1": {
+        "n": 1161,
+        "hit10": 39.62,
+        "width": 4.23,
+        "stopped": 84.15,
+        "r_trail": -0.0249,
+        "hold": 7.0,
+        "pnl": -0.143,
+        "pnl_med": -3.67,
+        "pnl_pos": 18.43,
+        "pnl_trim": -0.844
+      },
+      "HL2": {
+        "n": 1161,
+        "hit10": 39.62,
+        "width": 2.61,
+        "stopped": 90.7,
+        "r_trail": -0.1162,
+        "hold": 4.0,
+        "pnl": -0.36,
+        "pnl_med": -2.485,
+        "pnl_pos": 12.23,
+        "pnl_trim": -0.956
+      }
+    },
+    "B_d68_main": {
+      "LLmin": {
+        "n": 4066,
+        "hit10": 41.39,
+        "width": 30.13,
+        "stopped": 12.3,
+        "r_trail": 0.0074,
+        "hold": 28.0,
+        "pnl": -0.097,
+        "pnl_med": -6.378,
+        "pnl_pos": 34.31,
+        "pnl_trim": -1.172
+      },
+      "LLreal": {
+        "n": 4066,
+        "hit10": 41.39,
+        "width": 23.96,
+        "stopped": 24.59,
+        "r_trail": 0.025,
+        "hold": 26.0,
+        "pnl": -0.121,
+        "pnl_med": -6.204,
+        "pnl_pos": 33.35,
+        "pnl_trim": -1.172
+      },
+      "LLlast": {
+        "n": 4066,
+        "hit10": 41.39,
+        "width": 17.03,
+        "stopped": 43.16,
+        "r_trail": 0.0101,
+        "hold": 23.0,
+        "pnl": -0.154,
+        "pnl_med": -5.596,
+        "pnl_pos": 31.41,
+        "pnl_trim": -1.203
+      },
+      "LLconsol": {
+        "n": 4066,
+        "hit10": 41.39,
+        "width": 10.18,
+        "stopped": 63.77,
+        "r_trail": 0.0327,
+        "hold": 18.0,
+        "pnl": -0.051,
+        "pnl_med": -5.483,
+        "pnl_pos": 28.18,
+        "pnl_trim": -1.095
+      },
+      "NRL": {
+        "n": 4066,
+        "hit10": 41.39,
+        "width": 10.18,
+        "stopped": 63.77,
+        "r_trail": 0.0327,
+        "hold": null,
+        "pnl": -0.051,
+        "pnl_med": -5.483,
+        "pnl_pos": 28.18,
+        "pnl_trim": -1.095
+      },
+      "HL1": {
+        "n": 4066,
+        "hit10": 41.39,
+        "width": 5.36,
+        "stopped": 81.33,
+        "r_trail": -0.0397,
+        "hold": 8.0,
+        "pnl": -0.569,
+        "pnl_med": -3.945,
+        "pnl_pos": 19.43,
+        "pnl_trim": -1.424
+      },
+      "HL2": {
+        "n": 4066,
+        "hit10": 41.39,
+        "width": 2.65,
+        "stopped": 91.61,
+        "r_trail": -0.0768,
+        "hold": 3.0,
+        "pnl": -0.288,
+        "pnl_med": -2.352,
+        "pnl_pos": 11.53,
+        "pnl_trim": -1.076
+      }
+    },
+    "C_all_struct": {
+      "LLmin": {
+        "n": 39298,
+        "hit10": 46.85,
+        "width": 33.33,
+        "stopped": 12.29,
+        "r_trail": 0.0365,
+        "hold": 22.0,
+        "pnl": 0.673,
+        "pnl_med": -6.28,
+        "pnl_pos": 35.41,
+        "pnl_trim": -0.534
+      },
+      "LLreal": {
+        "n": 39298,
+        "hit10": 46.85,
+        "width": 27.42,
+        "stopped": 22.82,
+        "r_trail": 0.0504,
+        "hold": 22.0,
+        "pnl": 0.643,
+        "pnl_med": -6.237,
+        "pnl_pos": 34.87,
+        "pnl_trim": -0.561
+      },
+      "LLlast": {
+        "n": 39298,
+        "hit10": 46.85,
+        "width": 20.67,
+        "stopped": 38.7,
+        "r_trail": 0.0569,
+        "hold": 20.0,
+        "pnl": 0.593,
+        "pnl_med": -6.0,
+        "pnl_pos": 33.49,
+        "pnl_trim": -0.603
+      },
+      "LLconsol": {
+        "n": 39298,
+        "hit10": 46.85,
+        "width": 14.06,
+        "stopped": 56.54,
+        "r_trail": 0.0884,
+        "hold": 18.0,
+        "pnl": 0.499,
+        "pnl_med": -5.976,
+        "pnl_pos": 31.58,
+        "pnl_trim": -0.684
+      },
+      "NRL": {
+        "n": 39298,
+        "hit10": 46.85,
+        "width": 14.06,
+        "stopped": 56.54,
+        "r_trail": 0.0884,
+        "hold": null,
+        "pnl": 0.499,
+        "pnl_med": -5.976,
+        "pnl_pos": 31.58,
+        "pnl_trim": -0.684
+      },
+      "HL1": {
+        "n": 39298,
+        "hit10": 46.85,
+        "width": 9.48,
+        "stopped": 71.26,
+        "r_trail": 0.0782,
+        "hold": 13.0,
+        "pnl": 0.182,
+        "pnl_med": -5.13,
+        "pnl_pos": 27.03,
+        "pnl_trim": -0.946
+      },
+      "HL2": {
+        "n": 39298,
+        "hit10": 46.85,
+        "width": 4.98,
+        "stopped": 86.29,
+        "r_trail": 0.0145,
+        "hold": 6.0,
+        "pnl": -0.057,
+        "pnl_med": -3.448,
+        "pnl_pos": 18.94,
+        "pnl_trim": -1.066
+      }
+    }
+  },
+  "pairwise": {
+    "LLmin": {
+      "n": 1298,
+      "pnl_NRL": 0.016,
+      "pnl_X": 0.202,
+      "delta": 0.186,
+      "delta_med": -0.0,
+      "delta_pos": 27.35,
+      "delta_trim": -0.484,
+      "trim_NRL": -0.838,
+      "trim_X": -0.692
+    },
+    "LLreal": {
+      "n": 1241,
+      "pnl_NRL": -0.075,
+      "pnl_X": 0.012,
+      "delta": 0.087,
+      "delta_med": -0.0,
+      "delta_pos": 27.56,
+      "delta_trim": -0.597,
+      "trim_NRL": -0.895,
+      "trim_X": -0.819
+    },
+    "LLlast": {
+      "n": 1161,
+      "pnl_NRL": -0.008,
+      "pnl_X": -0.105,
+      "delta": -0.097,
+      "delta_med": -0.0,
+      "delta_pos": 28.08,
+      "delta_trim": -0.73,
+      "trim_NRL": -0.775,
+      "trim_X": -0.977
+    },
+    "LLconsol": {
+      "n": 1311,
+      "pnl_NRL": 0.138,
+      "pnl_X": 0.138,
+      "delta": 0.0,
+      "delta_med": 0.0,
+      "delta_pos": 0.0,
+      "delta_trim": 0.0,
+      "trim_NRL": -0.754,
+      "trim_X": -0.754
+    },
+    "NRL": {
+      "n": 1311,
+      "pnl_NRL": 0.138,
+      "pnl_X": 0.138,
+      "delta": 0.0,
+      "delta_med": 0.0,
+      "delta_pos": 0.0,
+      "delta_trim": 0.0,
+      "trim_NRL": -0.754,
+      "trim_X": -0.754
+    },
+    "HL1": {
+      "n": 1311,
+      "pnl_NRL": 0.138,
+      "pnl_X": 0.016,
+      "delta": -0.121,
+      "delta_med": 0.771,
+      "delta_pos": 73.61,
+      "delta_trim": -0.196,
+      "trim_NRL": -0.754,
+      "trim_X": -0.727
+    },
+    "HL2": {
+      "n": 1311,
+      "pnl_NRL": 0.138,
+      "pnl_X": -0.136,
+      "delta": -0.274,
+      "delta_med": 2.17,
+      "delta_pos": 74.83,
+      "delta_trim": -0.364,
+      "trim_NRL": -0.754,
+      "trim_X": -0.812
+    }
+  },
+  "rescues": {
+    "LLmin": {
+      "n": 734,
+      "share_of_stopped": 82.1,
+      "hit10": 31.34,
+      "mfe20_med": 6.44,
+      "pnl_nrl": -5.588,
+      "pnl_ll": -4.073,
+      "delta": 1.515
+    },
+    "LLreal": {
+      "n": 582,
+      "share_of_stopped": 65.1,
+      "hit10": 34.02,
+      "mfe20_med": 7.02,
+      "pnl_nrl": -5.491,
+      "pnl_ll": -2.902,
+      "delta": 2.589
+    },
+    "LLlast": {
+      "n": 329,
+      "share_of_stopped": 36.8,
+      "hit10": 38.91,
+      "mfe20_med": 7.83,
+      "pnl_nrl": -5.156,
+      "pnl_ll": -0.219,
+      "delta": 4.936
+    },
+    "LLconsol": {
+      "n": 0,
+      "share_of_stopped": 0.0,
+      "hit10": null,
+      "mfe20_med": null,
+      "pnl_nrl": null,
+      "pnl_ll": null,
+      "delta": null
+    }
+  },
+  "bands": {
+    "无更低低点 / 幅度 ≈0": {
+      "n": 60,
+      "hit10": 30.0,
+      "pnl_NRL": 3.395,
+      "pnl_LL": 0.256,
+      "stopped_NRL": 70.0,
+      "stopped_LL": 83.33
+    },
+    "多让 0.5–3%": {
+      "n": 53,
+      "hit10": 35.85,
+      "pnl_NRL": -1.266,
+      "pnl_LL": 1.572,
+      "stopped_NRL": 66.04,
+      "stopped_LL": 50.94
+    },
+    "多让 3–8%": {
+      "n": 187,
+      "hit10": 37.97,
+      "pnl_NRL": 0.788,
+      "pnl_LL": 1.069,
+      "stopped_NRL": 71.12,
+      "stopped_LL": 46.52
+    },
+    "多让 >8%": {
+      "n": 861,
+      "hit10": 40.88,
+      "pnl_NRL": -0.341,
+      "pnl_LL": -0.283,
+      "stopped_NRL": 79.44,
+      "stopped_LL": 18.12
+    }
+  },
+  "pools": {
+    "A_d69_clean": {
+      "raw": 1311,
+      "paired": 1161,
+      "pct": 88.6
+    },
+    "B_d68_main": {
+      "raw": 4399,
+      "paired": 4066,
+      "pct": 92.4
+    },
+    "C_all_struct": {
+      "raw": 40436,
+      "paired": 39298,
+      "pct": 97.2
+    }
+  },
+  "reference": {
+    "current": "2,181 笔 / 20日≥10% 42.32% / R 0.1202 / 止损宽 3.95%",
+    "d69": "1,311 笔 / 38.83% / R 0.0620 / 止损宽 6.53%",
+    "d68": "4,399 笔 / 41.03% / R 0.0377 / 止损宽 9.8%",
+    "random": "196,080 随机起点 / 41.40%"
+  },
+  "buffer": {
+    "1%": {
+      "n": 1311,
+      "width": 7.46,
+      "stopped": 73.07,
+      "pnl": 0.224,
+      "delta": 0.086,
+      "delta_trim": -0.276,
+      "trim": -0.666,
+      "pos": 12.97
+    },
+    "2%": {
+      "n": 1311,
+      "width": 8.4,
+      "stopped": 70.4,
+      "pnl": 0.085,
+      "delta": -0.053,
+      "delta_trim": -0.524,
+      "trim": -0.819,
+      "pos": 14.87
+    },
+    "3%": {
+      "n": 1311,
+      "width": 9.33,
+      "stopped": 66.51,
+      "pnl": 0.053,
+      "delta": -0.085,
+      "delta_trim": -0.622,
+      "trim": -0.851,
+      "pos": 17.47
+    },
+    "5%": {
+      "n": 1311,
+      "width": 11.2,
+      "stopped": 56.98,
+      "pnl": 0.357,
+      "delta": 0.22,
+      "delta_trim": -0.474,
+      "trim": -0.623,
+      "pos": 21.82
+    },
+    "NRL 基准": {
+      "n": 1311,
+      "width": 6.53,
+      "stopped": 76.66,
+      "pnl": 0.138,
+      "delta": 0.0,
+      "delta_trim": 0.0,
+      "trim": -0.754,
+      "pos": 0.0
+    }
+  }
+}

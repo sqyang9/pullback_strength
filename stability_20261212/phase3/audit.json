@@ -1,0 +1,32 @@
+{
+  "archive": {
+    "dupes": 0,
+    "sessions": 4124640,
+    "complete": 4124619,
+    "match": 4081266,
+    "A_outside": 317,
+    "B_outside": 70,
+    "D_outside": 742,
+    "F_outside": 476,
+    "C_outside": 1100,
+    "E_outside": 714,
+    "missing_path": 415,
+    "W_outside": 84,
+    "skip_gap": 2
+  },
+  "factor": {
+    "dupes": 0,
+    "sessions": 3603857,
+    "complete": 3603824,
+    "match": 3578386,
+    "A_outside": 255,
+    "B_outside": 58,
+    "D_outside": 600,
+    "F_outside": 381,
+    "C_outside": 927,
+    "E_outside": 603,
+    "missing_path": 101,
+    "W_outside": 73,
+    "skip_gap": 2
+  }
+}

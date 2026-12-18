@@ -1,0 +1,24 @@
+{
+ "ts": "2026-12-17 19:13:55",
+ "cut": "2026-12-16",
+ "pool": 5561,
+ "hour_at_cut": 5213,
+ "active_gap": 0,
+ "history_stale": 348,
+ "read_error": 0,
+ "day_coverage": 0.9374,
+ "sample_n": 120,
+ "sample_bad_last": 0,
+ "sample_dup": 0,
+ "active_gap_codes": [],
+ "sample_bad_codes": [],
+ "fix": {
+  "attempted": false,
+  "n_codes": null,
+  "ok": null,
+  "still_gap": null,
+  "reason": null
+ },
+ "verdict": 0,
+ "elapsed": 9.7
+}

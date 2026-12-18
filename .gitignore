@@ -1,0 +1,16 @@
+# ---- 数据与二进制产物（仅保留在本地工作目录，不入库）----
+*.parquet
+*.npy
+*.pkl
+*.pyc
+__pycache__/
+*.log
+
+# 行情 / 统计明细等 CSV 数据表
+*.csv
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

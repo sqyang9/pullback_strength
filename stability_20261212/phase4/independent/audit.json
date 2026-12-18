@@ -1,0 +1,51 @@
+{
+  "input": "plans.csv",
+  "available": 1746,
+  "checked": 1746,
+  "duplicates_before_sample": 0,
+  "counts": {
+    "archive_trigger": 958,
+    "factor_trigger": 788,
+    "archive_exit_H": 865,
+    "archive_fallback_H": 19,
+    "archive_exit_J": 865,
+    "archive_fallback_J": 0,
+    "factor_exit_H": 710,
+    "factor_fallback_H": 3,
+    "factor_exit_J": 710,
+    "factor_fallback_J": 0
+  },
+  "tests": {
+    "plan_width": 1746,
+    "pivot": 1746,
+    "ceiling": 1746,
+    "confirm": 1746,
+    "last_hour_high": 1746,
+    "m20_prev": 1746,
+    "hour_ret": 1746,
+    "rs60": 1746,
+    "fill": 1746,
+    "price": 1575,
+    "sell_H": 1575,
+    "net_H": 1575,
+    "sell_J": 1575,
+    "net_J": 1575
+  },
+  "largest_error": {
+    "plan_width": 4.9949627767276183e-14,
+    "pivot": 4.817479748453479e-10,
+    "ceiling": 4.917524165648501e-10,
+    "confirm": 4.911271389573812e-10,
+    "last_hour_high": 4.886260285275057e-10,
+    "m20_prev": 4.996003610813204e-13,
+    "hour_ret": 4.9987791683747673e-14,
+    "rs60": 4.93094454157017e-12,
+    "price": 4.826574695471209e-10,
+    "net_H": 4.071765147273254e-11,
+    "net_J": 4.318323476582009e-11
+  },
+  "issues": 0,
+  "issue_types": {},
+  "through": "2026-07-31",
+  "sha256": "96673c7ce8594eef1546dce16e36ce07b3a264a45a639328b7d1482fc288f3af"
+}

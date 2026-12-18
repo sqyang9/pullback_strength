@@ -1,0 +1,12 @@
+{
+  "stocks": 4925,
+  "stocks_to_cut": 4917,
+  "actions": 8189,
+  "signals": 4587,
+  "signals_strict": 2290,
+  "baseline_rows": 196080,
+  "watch_rows": 85,
+  "watch_confirmed": 0,
+  "errors": [],
+  "error_count": 0
+}

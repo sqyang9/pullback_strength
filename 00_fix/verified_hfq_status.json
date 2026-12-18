@@ -1,0 +1,16 @@
+{
+ "cut": "2026-12-16",
+ "active": 5213,
+ "valid": 5209,
+ "counts": {
+  "fetched": 5209,
+  "invalid_prices": 3,
+  "ValueError:incomplete factor history": 1
+ },
+ "excluded": {
+  "688089": "invalid_prices",
+  "688143": "invalid_prices",
+  "688173": "invalid_prices",
+  "689009": "ValueError:incomplete factor history"
+ }
+}

@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>趋势与持仓复盘</title><style>
+body{font:15px/1.7 "Microsoft YaHei",sans-serif;color:#16344b;background:#f3f6f7;margin:0}main{max-width:1140px;margin:auto;padding:26px 18px}h1{margin:0 0 4px;font-size:26px}p,small{margin:4px 0;color:#50667a}section{border:1px solid #dce5eb;background:white;border-radius:14px;padding:16px 20px;margin:15px 0}nav{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:16px}input,select,button{font:inherit;padding:5px 10px;border-radius:7px;border:1px solid #c8d6e0;background:white;color:inherit}button{cursor:pointer}input{width:140px}#head{font-size:18px;font-weight:bold}svg{width:100%;display:block}svg text{font:13px "Microsoft YaHei";fill:#526678}table{width:100%;border-collapse:collapse;text-align:right}th,td{padding:6px 10px;border-bottom:1px solid #e1e7eb}th{background:#edf3f6;font-size:13px}th:first-child,td:first-child{text-align:left}#r{color:#a83435}#g{color:#057055}#hint{min-height:28px;color:#173c53;font-size:14px}#desc{background:#f0f6f7;border-radius:6px;padding:6px 9px}
+</style><main><small>第七阶段　/　历史模拟　/　30 万元 · 最多四只</small><h1>市场方向、个股趋势与最后 100 股</h1>
+<p>顶栏显示市场，底色显示个股。<b id="g">绿色表示上升</b>，<b id="r">红色表示下降</b>，频繁交替表示方向反复。背景仅使用前一日收盘前已知的行情。</p>
+<section><nav><select id="group"></select><input id="query" placeholder="输入代码或日期"><button id="prev">上一笔</button><select id="choice"></select><button id="next">下一笔</button></nav><div id="head"></div>
+<p id="desc"></p><svg id="plot" viewBox="0 0 1080 408"></svg><div id="hint"></div>
+<p><b style="color:#8c52bc">紫线　移动减仓线</b>　 <b style="color:#b06713">棕线　保护线</b>　蓝点买入，黑点卖出。日线采用买入日等价价格，实心为收涨，空心为收跌。</p>
+<p>图上显示当日生效的跟踪线。首次减仓后开始跟踪，到 100 股后只看保护线。图中保留退出后部分行情以便对照。</p></section>
+<section id="ledger"></section><p>只读复盘，未连接交易账户。未平仓按 2026 年 7 月末估值，未逐笔还原送股和分红。相同股票可能在多个方案中出现。</p></main>
+<script>
+const data=PAYLOAD, $=id=>document.getElementById(id),names={frozen:'冻结候选 · 不换仓',change:'冻结候选 · 比强弱换仓',dynamic:'冻结候选 · 满5天且强势换仓',slow:'趋势与回升 · 早盘',delayed:'绿市14点 · 回升分配',delayedSwitch:'绿市14点 · 加换仓',early:'绿市13点 · 空位分配',rotate:'绿市13点 · 加换仓',long:'绿市13点 · 放宽保护并换仓',active:'较紧底仓',two:'回升仓限两只',runner:'较宽底仓',classic:'原池移动止盈',switch:'原池满仓换股',replace:'趋势与回升加换股'}
+let rows=[],last=[],select=$('choice')
+for(let [k,v] of Object.entries(names))$('group').add(new Option(v,k))
+function filter(){
+ let q=$('query').value.trim();rows=data.filter(r=>r.group===$('group').value&&(r.sym.includes(q)||r.date.includes(q)))
+ select.replaceChildren();rows.forEach((r,i)=>select.add(new Option((i+1)+' / '+rows.length+'　'+r.date+'　'+r.sym,i)))
+ render()
+}
+function render(){
+ $('prev').disabled=select.selectedIndex<=0;$('next').disabled=select.selectedIndex>=rows.length-1
+ let r=rows[select.selectedIndex];last=[];for(let id of ['head','desc','plot','hint','ledger'])$(id).innerHTML=''
+ if(!r){$('head').textContent='没有符合条件的交易';return}
+ let a=r.bars,n=a.length,dx=981/n,X=i=>68+(i+.5)*dx
+ let lo=Math.min(...a.map(d=>d[3]),r.price),hi=Math.max(...a.map(d=>d[2])),pad=(hi-lo)*.10;lo-=pad;hi+=pad
+ let Y=y=>363-290*(y-lo)/(hi-lo),t='',txt=(x,y,s)=>'<text x="'+x+'" y="'+y+'">'+s+'</text>',line=(x,y,u,v,c,w=1)=>'<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+v+'" stroke="'+c+'" stroke-width="'+w+'"/>'
+ $('head').textContent=r.sym+'　'+(r.kind==='base'?'突破后回踩':'急跌回升')+'　'+r.date+'　'+(r.opened?'期末估值':'整笔净盈亏')+' '+r.pnl.toLocaleString()+' 元'
+ $('desc').textContent='初始止损 '+r.price+' 元　｜　'+(r.events.some(e=>e[1]==='跟踪减仓')?'已触发第二次移动减仓':'未发生第二次移动减仓')+'　｜　'+(r.events.some(e=>e[1]==='换出')?'满仓换出':'无强制换出')
+ t+=txt(15,25,'市场')+txt(15,51,'个股')
+ a.forEach(([dt,o,h,l,c,m,u],i)=>{
+ let x=X(i)-dx/2
+ t+='<rect x="'+x+'" y="11" width="'+(dx+.2)+'" height="17" fill="'+(m?'#218b65':'#cc5753')+'"/><rect x="'+x+'" y="35" width="'+(dx+.2)+'" height="333" fill="'+(u?'#ddf3e8':'#fbe5e3')+'"/>'
+ })
+ for(let j=0;j<=4;j++){let p=lo+j*(hi-lo)/4;t+=txt(8,Y(p)+4,p.toFixed(2))+line(68,Y(p),1049,Y(p),'#fff')}
+ a.forEach(([dt,o,h,l,c,m,u,tr,st],i)=>{
+ let x=X(i),w=dx*.58
+ t+=line(x,Y(h),x,Y(l),'#284259')+'<rect x="'+(x-w/2)+'" y="'+Y(Math.max(o,c))+'" width="'+w+'" height="'+Math.max(1,Math.abs(Y(c)-Y(o)))+'" fill="'+(c>=o?'#284259':'white')+'" stroke="#284259"/>'
+ if(i%Math.ceil(n/8)===0)t+=txt(x-18,394,dt.slice(5))
+ for(let [v,k,col] of [[tr,7,'#8c52bc'],[st,8,'#b06713']])if(v!==null&&v>=lo&&v<=hi&&i&&a[i-1][k]!==null&&a[i-1][k]>=lo)t+=line(X(i-1),Y(a[i-1][k]),x,Y(v),col,2.4)
+ last.push(dt+'　市场'+(m?'上升':'下降')+'　个股'+(u?'上升':'下降')+'　收盘 '+c+'　移动线 '+(tr??'—')+'　保护线 '+(st??'—'))
+ })
+ for(let [i,e] of r.events.entries()){let j=a.findIndex(d=>d[0]===e[0]);if(j>=0)t+='<circle cx="'+X(j)+'" cy="'+Y(e[3])+'" r="5.8" fill="'+(i?'#122335':'#185cd2')+'" stroke="white" stroke-width="2"/>'}
+ $('plot').innerHTML=t;$('hint').textContent='将鼠标移至日线查看当日数值'
+ $('ledger').innerHTML='<table><tr><th>日期</th><th>动作</th><th>股数</th><th>模拟价</th><th>剩余股数</th></tr>'+r.events.map(e=>'<tr>'+e.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</table>'
+}
+$('plot').onpointermove=e=>{let a=$('plot').getBoundingClientRect();let j=Math.floor(((e.clientX-a.left)/a.width*1080-68)/981*last.length);if(last[j])$('hint').textContent=last[j]}
+$('prev').onclick=()=>{select.selectedIndex--;render()};$('next').onclick=()=>{select.selectedIndex++;render()}
+select.onchange=render;$('group').onchange=filter;$('query').oninput=filter;filter();select.selectedIndex=Math.max(0,rows.findIndex(r=>r.sym==='300889'&&r.date==='2025-07-03'));render()
+</script></html>

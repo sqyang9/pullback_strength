@@ -1,0 +1,23 @@
+from decompose8 import *
+v=read('opportunities')
+v=v[v.period==60].drop_duplicates(['tag','sym','d0'])
+v['phase']=np.where(v.age.between(5,10),'5-10','other')
+v['dist']=pd.cut(v.close20,[-10,.03,.08,10],labels=['low','middle','extended'])
+v['grade']=pd.cut(v.score,[-1,1,3,4],labels=['weak','mid','strong'])
+def by(cols):
+    return v.groupby(cols,observed=True).agg(n=('sym','size'),hit1=('hit1','mean'),hit3=('hit3','mean'),quick=('quick','mean'),still=('still','mean'),survive=('alive','mean'),return20=('ret20','mean')).reset_index()
+q=by(['tag','bull','grade','dist']);write(q,'within_score')
+print(q[q.bull&(q.grade=='strong')].round(3).to_string(index=False))
+q=by(['tag','bull','phase','dist']);write(q,'age_by_distance')
+print(q[q.bull&(q.phase=='5-10')].round(3).to_string(index=False))
+q=by(['tag','bull','family','shrink']);write(q,'by_confirmation')
+print(q[q.bull].round(3).to_string(index=False))
+t=read('trades')
+g=t[(t.label=='reserve')&(t['mode']=='guard')&(t.start=='2023-01-01')&(t.end=='2026-07-31')]
+print('assumptions',len(g),g.missing.sum(),len(g[g.second.notna()]),len(g[g.stub.notna()]),g.qty.min())
+print(g.groupby(['bull','budget']).agg(n=('qty','size'),median_cost=('debit','median'),risk=('initial_risk','mean'),net=('pnl','sum')).round(2).to_string())
+s=read('review')
+print(s[(s.tag=='archive')&(s.start=='2023-01-01')&(s.label=='reserve')&(s['mode']=='guard')&(s.clock=='normal')][['end','peak','recover','dry','empty','stale']])
+print('two source',v.groupby('tag').size())
+print('intersect',len(v[v.tag=='archive'].merge(v[v.tag=='factor'],on=['sym','d0','buy'])))
+protected()

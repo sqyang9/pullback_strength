@@ -1,0 +1,365 @@
+{
+  "base": {
+    "n": 2181,
+    "hit10": 42.32,
+    "hit5": 66.67,
+    "mfe60": 24.02,
+    "ret60": 1.22,
+    "r_trail": 0.1202,
+    "stopped": 83.36,
+    "hold": 6.0,
+    "run": 0.371,
+    "t0_vr": 3.376,
+    "tail5": 1.366
+  },
+  "n_strict": 2181,
+  "indep": {
+    "prior_run": {
+      "pass_n": 1344,
+      "pass_pct": 61.62,
+      "hit10": 45.54,
+      "r_trail": 0.0353
+    },
+    "price_contract": {
+      "pass_n": 163,
+      "pass_pct": 7.47,
+      "hit10": 35.58,
+      "r_trail": 0.5297
+    },
+    "bands": {
+      "pass_n": 97,
+      "pass_pct": 4.45,
+      "hit10": 42.27,
+      "r_trail": 0.2927
+    },
+    "time_decay": {
+      "pass_n": 144,
+      "pass_pct": 6.6,
+      "hit10": 36.81,
+      "r_trail": 0.7868
+    },
+    "vol_decay": {
+      "pass_n": 191,
+      "pass_pct": 8.76,
+      "hit10": 35.6,
+      "r_trail": 0.3026
+    },
+    "quiet": {
+      "pass_n": 94,
+      "pass_pct": 4.31,
+      "hit10": 36.17,
+      "r_trail": 0.4558
+    },
+    "vol_dry": {
+      "pass_n": 172,
+      "pass_pct": 7.89,
+      "hit10": 40.12,
+      "r_trail": 0.3012
+    },
+    "breakout_vol": {
+      "pass_n": 1971,
+      "pass_pct": 90.37,
+      "hit10": 41.76,
+      "r_trail": 0.1162
+    },
+    "buy_zone": {
+      "pass_n": 274,
+      "pass_pct": 12.56,
+      "hit10": 42.34,
+      "r_trail": 0.5316
+    }
+  },
+  "funnel": [
+    {
+      "cond": "prior_run",
+      "n": 1344,
+      "pct": 61.62
+    },
+    {
+      "cond": "price_contract",
+      "n": 51,
+      "pct": 2.34
+    },
+    {
+      "cond": "bands",
+      "n": 14,
+      "pct": 0.64
+    },
+    {
+      "cond": "time_decay",
+      "n": 6,
+      "pct": 0.28
+    },
+    {
+      "cond": "vol_decay",
+      "n": 2,
+      "pct": 0.09
+    },
+    {
+      "cond": "quiet",
+      "n": 0,
+      "pct": 0.0
+    },
+    {
+      "cond": "vol_dry",
+      "n": 0,
+      "pct": 0.0
+    },
+    {
+      "cond": "breakout_vol",
+      "n": 0,
+      "pct": 0.0
+    },
+    {
+      "cond": "buy_zone",
+      "n": 0,
+      "pct": 0.0
+    }
+  ],
+  "groups": {
+    "全样本（默认口径）": {
+      "n": 2181,
+      "hit10": 42.32,
+      "hit5": 66.67,
+      "mfe60": 24.02,
+      "ret60": 1.22,
+      "r_trail": 0.1202,
+      "stopped": 83.36,
+      "hold": 6.0,
+      "run": 0.371,
+      "t0_vr": 3.376,
+      "tail5": 1.366
+    },
+    "三重收缩 vcp_core": {
+      "n": 5,
+      "hit10": 20.0,
+      "hit5": 60.0,
+      "mfe60": 37.7,
+      "ret60": 22.16,
+      "r_trail": 4.6181,
+      "stopped": 40.0,
+      "hold": 48.0,
+      "run": 0.219,
+      "t0_vr": 6.285,
+      "tail5": 0.742
+    },
+    "完整 VCP vcp_full": {
+      "n": 0
+    },
+    "仅价格收缩": {
+      "n": 163,
+      "hit10": 35.58,
+      "hit5": 62.58,
+      "mfe60": 23.79,
+      "ret60": 6.07,
+      "r_trail": 0.5297,
+      "stopped": 74.85,
+      "hold": 13.0,
+      "run": 0.22,
+      "t0_vr": 4.674,
+      "tail5": 1.354
+    },
+    "仅波动收缩 quiet": {
+      "n": 94,
+      "hit10": 36.17,
+      "hit5": 59.57,
+      "mfe60": 19.26,
+      "ret60": 1.69,
+      "r_trail": 0.4558,
+      "stopped": 73.4,
+      "hold": 15.0,
+      "run": 0.216,
+      "t0_vr": 4.72,
+      "tail5": 1.039
+    },
+    "仅量能收缩 vol_dry": {
+      "n": 172,
+      "hit10": 40.12,
+      "hit5": 65.7,
+      "mfe60": 25.77,
+      "ret60": 4.68,
+      "r_trail": 0.3012,
+      "stopped": 80.23,
+      "hold": 9.0,
+      "run": 0.467,
+      "t0_vr": 2.095,
+      "tail5": 0.711
+    },
+    "仅突破放量": {
+      "n": 1971,
+      "hit10": 41.76,
+      "hit5": 66.51,
+      "mfe60": 23.71,
+      "ret60": 1.17,
+      "r_trail": 0.1162,
+      "stopped": 83.56,
+      "hold": 6.0,
+      "run": 0.352,
+      "t0_vr": 3.644,
+      "tail5": 1.4
+    },
+    "价格收缩+档位": {
+      "n": 30,
+      "hit10": 36.67,
+      "hit5": 70.0,
+      "mfe60": 24.53,
+      "ret60": 3.9,
+      "r_trail": -0.0838,
+      "stopped": 70.0,
+      "hold": 8.5,
+      "run": 0.28,
+      "t0_vr": 4.516,
+      "tail5": 1.585
+    }
+  },
+  "sensitivity": [
+    {
+      "name": "MAIN",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "z=0.03",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "z=0.08",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "W=60",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "W=90",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "tol=0.0",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "tol=0.1",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "tol=不限",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "q=0.7",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "q=1.0",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "quiet=5",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "quiet_mode=any10",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "vb=1.0",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    },
+    {
+      "name": "vb=0.0",
+      "n": 0,
+      "pct": 0.0,
+      "hit10": null,
+      "r_trail": null
+    }
+  ],
+  "pre_struct_cross": {
+    "全样本": {
+      "压缩平台": 866,
+      "加速末端": 758,
+      "普通": 557
+    },
+    "三重收缩": {
+      "压缩平台": 4,
+      "普通": 1
+    },
+    "完整VCP": {}
+  },
+  "feature_median": {
+    "atr5_20": {
+      "全样本": 1.443,
+      "三重收缩": 1.458,
+      "完整VCP": null
+    },
+    "vol5_20": {
+      "全样本": 1.459,
+      "三重收缩": 1.536,
+      "完整VCP": null
+    },
+    "plat_days": {
+      "全样本": 10.0,
+      "三重收缩": 18.0,
+      "完整VCP": null
+    },
+    "box60": {
+      "全样本": 0.327,
+      "三重收缩": 0.149,
+      "完整VCP": null
+    },
+    "run60": {
+      "全样本": 0.268,
+      "三重收缩": 0.2,
+      "完整VCP": null
+    }
+  },
+  "pre_state": {
+    "quiet_tail_中位天数": 0,
+    "quiet_tail_>=3笔数": 94,
+    "quiet_any10_>=3笔数": 594,
+    "t0_vr_中位": 3.376,
+    "t0_vr_>=1.4占比": 90.37,
+    "tail5_中位": 1.366,
+    "tail5_<=0.8占比": 7.89,
+    "nseg_>=2占比": 98.21,
+    "amp_max_>=0.25占比": 22.24
+  }
+}

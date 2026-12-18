@@ -1,0 +1,13 @@
+{
+  "stocks": 4926,
+  "bars": 12961413,
+  "a3": 973811,
+  "hit20": 45.38,
+  "hit20_20": 20.99,
+  "mfe_mean": 13.59,
+  "mfe_positive": 95.97,
+  "ret20_mean": 0.91,
+  "episodes_20d": 275354,
+  "episode_hit20": 43.87,
+  "episode_mfe_mean": 13.01
+}

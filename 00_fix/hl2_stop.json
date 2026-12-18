@@ -1,0 +1,227 @@
+{
+  "meta": {
+    "source_rows": 40436,
+    "clean_rows": 1311,
+    "enriched_rows": 1311,
+    "params": {
+      "H": 60,
+      "KEEPS": [
+        0.85,
+        0.8,
+        0.7,
+        0.0
+      ],
+      "SEED": 20261113
+    }
+  },
+  "base": {
+    "NRL": {
+      "n": 1311,
+      "width": 6.53,
+      "stopped": 76.66,
+      "r_trail": 0.062,
+      "pnl": 0.138,
+      "pnl_med": -5.158,
+      "pnl_trim": -0.754,
+      "realized": 38.67,
+      "realized_med": 5.99,
+      "hold": 14.0,
+      "loss_med": -5.936,
+      "loss_mean": -5.452,
+      "path_hit": 38.83
+    },
+    "HL1": {
+      "n": 1311,
+      "width": 4.16,
+      "stopped": 83.75,
+      "r_trail": 0.018,
+      "pnl": 0.016,
+      "pnl_med": -3.638,
+      "pnl_trim": -0.727,
+      "realized": 30.74,
+      "realized_med": 3.89,
+      "hold": 7.0,
+      "loss_med": -3.952,
+      "loss_mean": -3.768,
+      "path_hit": 38.83
+    },
+    "HL2": {
+      "n": 1311,
+      "width": 2.62,
+      "stopped": 90.39,
+      "r_trail": -0.0352,
+      "pnl": -0.136,
+      "pnl_med": -2.485,
+      "pnl_trim": -0.812,
+      "realized": 21.21,
+      "realized_med": 2.49,
+      "hold": 4.0,
+      "loss_med": -2.6,
+      "loss_mean": -2.448,
+      "path_hit": 38.83
+    }
+  },
+  "sensitivity": {
+    "85": {
+      "n": 1311,
+      "width": 2.62,
+      "stopped": 90.39,
+      "r_trail": -0.0352,
+      "pnl": -0.136,
+      "pnl_med": -2.485,
+      "pnl_trim": -0.812,
+      "realized": 21.21,
+      "realized_med": 2.49,
+      "hold": 4.0,
+      "loss_med": -2.6,
+      "loss_mean": -2.448,
+      "path_hit": 38.83
+    },
+    "80": {
+      "n": 1311,
+      "width": 2.62,
+      "stopped": 90.39,
+      "r_trail": 0.0068,
+      "pnl": -0.06,
+      "pnl_med": -2.521,
+      "pnl_trim": -0.874,
+      "realized": 21.21,
+      "realized_med": 2.49,
+      "hold": 4.0,
+      "loss_med": -2.634,
+      "loss_mean": -2.663,
+      "path_hit": 38.83
+    },
+    "70": {
+      "n": 1311,
+      "width": 2.62,
+      "stopped": 90.39,
+      "r_trail": -0.0677,
+      "pnl": -0.248,
+      "pnl_med": -2.534,
+      "pnl_trim": -0.984,
+      "realized": 21.21,
+      "realized_med": 2.49,
+      "hold": 4.0,
+      "loss_med": -2.657,
+      "loss_mean": -2.824,
+      "path_hit": 38.83
+    },
+    "00": {
+      "n": 1311,
+      "width": 2.62,
+      "stopped": 90.39,
+      "r_trail": -0.0758,
+      "pnl": -0.277,
+      "pnl_med": -2.542,
+      "pnl_trim": -1.092,
+      "realized": 21.21,
+      "realized_med": 2.49,
+      "hold": 4.0,
+      "loss_med": -2.671,
+      "loss_mean": -2.871,
+      "path_hit": 38.83
+    }
+  },
+  "sensitivity_nrl": {
+    "85": {
+      "n": 1311,
+      "width": 6.53,
+      "stopped": 76.66,
+      "r_trail": 0.062,
+      "pnl": 0.138,
+      "pnl_med": -5.158,
+      "pnl_trim": -0.754,
+      "realized": 38.67,
+      "realized_med": 5.99,
+      "hold": 14.0,
+      "loss_med": -5.936,
+      "loss_mean": -5.452,
+      "path_hit": 38.83
+    },
+    "80": {
+      "n": 1311,
+      "width": 6.53,
+      "stopped": 76.66,
+      "r_trail": 0.0825,
+      "pnl": 0.244,
+      "pnl_med": -5.469,
+      "pnl_trim": -0.686,
+      "realized": 38.67,
+      "realized_med": 5.99,
+      "hold": 15.0,
+      "loss_med": -6.324,
+      "loss_mean": -6.072,
+      "path_hit": 38.83
+    },
+    "70": {
+      "n": 1311,
+      "width": 6.53,
+      "stopped": 76.66,
+      "r_trail": 0.0506,
+      "pnl": 0.091,
+      "pnl_med": -5.618,
+      "pnl_trim": -1.017,
+      "realized": 38.67,
+      "realized_med": 5.99,
+      "hold": 15.0,
+      "loss_med": -6.507,
+      "loss_mean": -6.439,
+      "path_hit": 38.83
+    },
+    "00": {
+      "n": 1311,
+      "width": 6.53,
+      "stopped": 76.66,
+      "r_trail": 0.0476,
+      "pnl": 0.081,
+      "pnl_med": -5.646,
+      "pnl_trim": -1.004,
+      "realized": 38.67,
+      "realized_med": 5.99,
+      "hold": 15.0,
+      "loss_med": -6.537,
+      "loss_mean": -6.561,
+      "path_hit": 38.83
+    }
+  },
+  "cut": {
+    "n": 229,
+    "share_of_nrl_hits": 45.17,
+    "mfe20_med": 12.67,
+    "path_hit10": 68.12,
+    "pnl_NRL": 10.906,
+    "pnl_HL2": -2.652,
+    "nrl_realized": 38.67,
+    "hl2_realized": 21.21
+  },
+  "bands": {
+    "≤2%（极窄）": {
+      "n": 300,
+      "stopped": 91.67,
+      "realized": 18.33,
+      "path_hit": 41.0,
+      "pnl": 0.135
+    },
+    "2–3%": {
+      "n": 523,
+      "stopped": 91.2,
+      "realized": 18.16,
+      "path_hit": 37.09,
+      "pnl": -0.257
+    },
+    "3–5%（现行窄止损带）": {
+      "n": 488,
+      "stopped": 88.73,
+      "realized": 26.23,
+      "path_hit": 39.34,
+      "pnl": -0.173
+    }
+  },
+  "reference": {
+    "current": "2,181 笔 / 20日≥10% 42.32% / R 0.1202 / 止损宽 3.95%",
+    "d69": "1,311 笔 / 38.83% / R 0.0620 / NRL 止损宽 6.53%",
+    "d70": "lower low 放宽止损 19.68–25.57% → 否决",
+    "random": "196,080 随机起点 / 41.40%"
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "builtAt": "2026-11-09 10:46:54",
+  "dataVersion": "fix-2026-11-08",
+  "totalEvents": 4478,
+  "usable": 2181,
+  "bankSize": 240,
+  "shapeSize": 240,
+  "platformSize": 240,
+  "preStructDist": {
+    "压缩平台": 866,
+    "普通": 557,
+    "加速末端": 758,
+    "未知": 0
+  },
+  "seed": 20261108,
+  "years": [
+    2009,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2015,
+    2016,
+    2017,
+    2018,
+    2019,
+    2020,
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026
+  ],
+  "bankOutcome": {
+    "big": 23,
+    "small": 20,
+    "loss": 197
+  },
+  "shapeOutcome": {
+    "big": 80,
+    "small": 80,
+    "loss": 80
+  },
+  "allOutcome": {
+    "big": 215,
+    "small": 185,
+    "loss": 1781
+  },
+  "poolStats": {
+    "all": {
+      "n": 2181,
+      "winRate": 0.1834,
+      "rPerTrade": 0.1202,
+      "bigPct": 0.0986,
+      "lossPct": 0.8166
+    },
+    "best": {
+      "n": 2181,
+      "winRate": 0.1834,
+      "rPerTrade": 0.1202,
+      "bigPct": 0.0986,
+      "lossPct": 0.8166
+    },
+    "final": {
+      "n": 2181,
+      "winRate": 0.1834,
+      "rPerTrade": 0.1202,
+      "bigPct": 0.0986,
+      "lossPct": 0.8166
+    },
+    "shape": {
+      "n": 240,
+      "winRate": 0.6667,
+      "rPerTrade": 2.8369,
+      "bigPct": 0.3333,
+      "lossPct": 0.3333
+    },
+    "platform": {
+      "n": 240,
+      "winRate": 0.2,
+      "rPerTrade": 0.058,
+      "bigPct": 0.0833,
+      "lossPct": 0.8
+    },
+    "bank": {
+      "n": 240,
+      "winRate": 0.1792,
+      "rPerTrade": 0.019,
+      "bigPct": 0.0958,
+      "lossPct": 0.8208
+    }
+  },
+  "settledCount": 2181,
+  "openCount": 0,
+  "errors": [],
+  "noFutureData": true,
+  "preWebKB": 2440,
+  "postWebKB": 1820,
+  "serverPreMB": 7.6,
+  "serverPostMB": 6.1
+}

@@ -1,0 +1,18 @@
+{
+  "00_fix\\history_current.txt": "c04200e5e86b5c9b9748f1e6b9c00d3c00c2502f0e5349539fc438852b4bb7b4",
+  "00_fix\\verified_hfq_status.json": "ce885e5b907e7cdae73a905b838a37cf1e9fc0cc4b6494ff68c9cf1b616ef9d8",
+  "00_fix\\每日观察\\2026-12-14\\watch_2026-12-11.json": "f844750f838a72d50f6ccdc071f675380893b934bab16944c1daf0bdd91028bb",
+  "audit_20261212\\open_test.csv": "257c4f9eb59aad5ed0c5fd0d8a4b6dadb151bcddd80b0f187426448b88121ac5",
+  "01_data\\stock_sector.parquet": "bbdfe53ad53e4759f2f103795c7f0d64e69a6af6b6d4150577ad932478fd0304",
+  "02_build\\sector_strength.parquet": "c854ff0d71d23dc83567e33e01971f9050ac766da9f935a2e751648f8dfb45ca",
+  "stability_20261212\\plan.md": "f969b09c660eaccaf769b0d33bcdd49a53c8b70c58ead5efc832ff4f2152c4cc",
+  "00_fix\\history_v4_8m9g7mku\\baseline_random.parquet": "47dca801c37c37311f5187c61a3008bd782f4f2556b2010c7f339b593286fb27",
+  "00_fix\\history_v4_8m9g7mku\\corporate_actions.parquet": "b34d95dd7b2fbb37779b28f48e6a59e101caebaa292908c38c322ce94d6d89ce",
+  "00_fix\\history_v4_8m9g7mku\\fix_report.json": "c83f5a9a7acf55df7f7b49cce4ed4b6ba9087c21b94bc10cea5fd52287f5c1b1",
+  "00_fix\\history_v4_8m9g7mku\\RESULT.md": "b7b8dd315b3bca27f4b048bfc9d34aaf3f35cadff33691e6128422d778c708ff",
+  "00_fix\\history_v4_8m9g7mku\\signals_fixed.parquet": "7b717637a1ec4f7025339e800302845def76a8e1389b84f3b6785b9507b0c60d",
+  "00_fix\\history_v4_8m9g7mku\\summary.json": "93be984c500fd9e4402d0c8a671e4c84b54ee9d004a4374bdd644f2373a18603",
+  "00_fix\\history_v4_8m9g7mku\\universe.parquet": "91e2b6d354bc6e8f7e775dd7fefac6be45929dcb8adfb53bdadbd048985b7a69",
+  "00_fix\\history_v4_8m9g7mku\\watchlist_1109.json": "a1de0f96345315e12fdabdfa9d5186625193e3e4b64dec4677af0066f6283f53",
+  "00_fix\\history_v4_8m9g7mku\\watch_1109.parquet": "82f5ca6ca2806ecf14cd74a51dba4548b95840321275db3c122a9433d1357748"
+}
