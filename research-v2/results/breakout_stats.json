@@ -1,0 +1,14 @@
+{
+ "csi_ew_strong_agree": 0.934304207119741,
+ "csi_days": 3090,
+ "state_days": {
+  "震荡": 1876,
+  "强势": 1533,
+  "熊末深跌": 849,
+  "未知": 104
+ },
+ "switches": 275,
+ "strong_runs": 110,
+ "strong_run_median": 6.0,
+ "strong_run_mean": 13.936363636363636
+}
