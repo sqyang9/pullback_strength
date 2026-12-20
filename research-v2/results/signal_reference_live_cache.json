@@ -1,0 +1,387 @@
+{
+ "sh600010": {
+  "date": "2026-12-18",
+  "close_qfq": 1.85,
+  "raw_close": 1.85
+ },
+ "sh600022": {
+  "date": "2026-12-18",
+  "close_qfq": 1.16,
+  "raw_close": 1.16
+ },
+ "sh600425": {
+  "date": "2026-12-18",
+  "close_qfq": 3.08,
+  "raw_close": 3.08
+ },
+ "sh600460": {
+  "date": "2026-12-18",
+  "close_qfq": 23.02,
+  "raw_close": 23.02
+ },
+ "sh600486": {
+  "date": "2026-12-18",
+  "close_qfq": 54.12,
+  "raw_close": 54.12
+ },
+ "sh600571": {
+  "date": "2026-12-18",
+  "close_qfq": 10.13,
+  "raw_close": 10.13
+ },
+ "sh600588": {
+  "date": "2026-12-18",
+  "close_qfq": 8.22,
+  "raw_close": 8.22
+ },
+ "sh600603": {
+  "date": "2026-12-18",
+  "close_qfq": 4.54,
+  "raw_close": 4.54
+ },
+ "sh600683": {
+  "date": "2026-12-18",
+  "close_qfq": 6.46,
+  "raw_close": 6.46
+ },
+ "sh600722": {
+  "date": "2026-12-18",
+  "close_qfq": 12.46,
+  "raw_close": 12.46
+ },
+ "sh600801": {
+  "date": "2026-12-18",
+  "close_qfq": 27.14,
+  "raw_close": 27.14
+ },
+ "sh600864": {
+  "date": "2026-12-18",
+  "close_qfq": 4.56,
+  "raw_close": 4.56
+ },
+ "sh600966": {
+  "date": "2026-12-18",
+  "close_qfq": 3.83,
+  "raw_close": 3.83
+ },
+ "sh601865": {
+  "date": "2026-12-18",
+  "close_qfq": 7.84,
+  "raw_close": 7.84
+ },
+ "sh601877": {
+  "date": "2026-12-18",
+  "close_qfq": 22.82,
+  "raw_close": 22.82
+ },
+ "sh603098": {
+  "date": "2026-12-18",
+  "close_qfq": 12.51,
+  "raw_close": 12.51
+ },
+ "sh603173": {
+  "date": "2026-12-18",
+  "close_qfq": 34.65,
+  "raw_close": 34.65
+ },
+ "sh603228": {
+  "date": "2026-12-18",
+  "close_qfq": 57.83,
+  "raw_close": 57.83
+ },
+ "sh603259": {
+  "date": "2026-12-18",
+  "close_qfq": 153.5,
+  "raw_close": 153.5
+ },
+ "sh603268": {
+  "date": "2026-12-18",
+  "close_qfq": 183.58,
+  "raw_close": 183.58
+ },
+ "sh603309": {
+  "date": "2026-12-18",
+  "close_qfq": 10.61,
+  "raw_close": 10.61
+ },
+ "sh603406": {
+  "date": "2026-12-18",
+  "close_qfq": 23.15,
+  "raw_close": 23.15
+ },
+ "sh603511": {
+  "date": "2026-12-18",
+  "close_qfq": 10.34,
+  "raw_close": 10.34
+ },
+ "sh603535": {
+  "date": "2026-12-18",
+  "close_qfq": 4.95,
+  "raw_close": 4.95
+ },
+ "sh603696": {
+  "date": "2026-12-18",
+  "close_qfq": 12.32,
+  "raw_close": 12.32
+ },
+ "sh603883": {
+  "date": "2026-12-18",
+  "close_qfq": 16.63,
+  "raw_close": 16.63
+ },
+ "sh603948": {
+  "date": "2026-12-18",
+  "close_qfq": 18.64,
+  "raw_close": 18.64
+ },
+ "sh603967": {
+  "date": "2026-12-18",
+  "close_qfq": 11.88,
+  "raw_close": 11.88
+ },
+ "sh605001": {
+  "date": "2026-12-18",
+  "close_qfq": 4.68,
+  "raw_close": 4.68
+ },
+ "sh688002": {
+  "date": "2026-12-18",
+  "close_qfq": 125.17,
+  "raw_close": 125.17
+ },
+ "sh688115": {
+  "date": "2026-12-18",
+  "close_qfq": 48.0,
+  "raw_close": 48.0
+ },
+ "sh688212": {
+  "date": "2026-12-18",
+  "close_qfq": 22.34,
+  "raw_close": 22.34
+ },
+ "sh688244": {
+  "date": "2026-12-18",
+  "close_qfq": 13.68,
+  "raw_close": 13.68
+ },
+ "sh688334": {
+  "date": "2026-12-18",
+  "close_qfq": 19.16,
+  "raw_close": 19.16
+ },
+ "sh688352": {
+  "date": "2026-12-18",
+  "close_qfq": 14.19,
+  "raw_close": 14.19
+ },
+ "sh688409": {
+  "date": "2026-12-18",
+  "close_qfq": 123.05,
+  "raw_close": 123.05
+ },
+ "sz000158": {
+  "date": "2026-12-18",
+  "close_qfq": 18.6,
+  "raw_close": 18.6
+ },
+ "sz000726": {
+  "date": "2026-12-18",
+  "close_qfq": 6.07,
+  "raw_close": 6.07
+ },
+ "sz000803": {
+  "date": "2026-12-18",
+  "close_qfq": 5.16,
+  "raw_close": 5.16
+ },
+ "sz000852": {
+  "date": "2026-12-18",
+  "close_qfq": 4.6,
+  "raw_close": 4.6
+ },
+ "sz001386": {
+  "date": "2026-12-18",
+  "close_qfq": 15.68,
+  "raw_close": 15.68
+ },
+ "sz002001": {
+  "date": "2026-12-18",
+  "close_qfq": 25.79,
+  "raw_close": 25.79
+ },
+ "sz002039": {
+  "date": "2026-12-18",
+  "close_qfq": 20.15,
+  "raw_close": 20.15
+ },
+ "sz002088": {
+  "date": "2026-12-18",
+  "close_qfq": 6.82,
+  "raw_close": 6.82
+ },
+ "sz002105": {
+  "date": "2026-12-18",
+  "close_qfq": 4.84,
+  "raw_close": 4.84
+ },
+ "sz002130": {
+  "date": "2026-12-18",
+  "close_qfq": 13.65,
+  "raw_close": 13.65
+ },
+ "sz002153": {
+  "date": "2026-12-18",
+  "close_qfq": 6.81,
+  "raw_close": 6.81
+ },
+ "sz002206": {
+  "date": "2026-12-18",
+  "close_qfq": 4.83,
+  "raw_close": 4.83
+ },
+ "sz002236": {
+  "date": "2026-12-18",
+  "close_qfq": 14.64,
+  "raw_close": 14.64
+ },
+ "sz002328": {
+  "date": "2026-12-18",
+  "close_qfq": 6.07,
+  "raw_close": 6.07
+ },
+ "sz002357": {
+  "date": "2026-12-18",
+  "close_qfq": 10.86,
+  "raw_close": 10.86
+ },
+ "sz002373": {
+  "date": "2026-12-18",
+  "close_qfq": 7.59,
+  "raw_close": 7.59
+ },
+ "sz002420": {
+  "date": "2026-12-18",
+  "close_qfq": 6.33,
+  "raw_close": 6.33
+ },
+ "sz002526": {
+  "date": "2026-12-18",
+  "close_qfq": 2.71,
+  "raw_close": 2.71
+ },
+ "sz002530": {
+  "date": "2026-12-18",
+  "close_qfq": 6.52,
+  "raw_close": 6.52
+ },
+ "sz002599": {
+  "date": "2026-12-18",
+  "close_qfq": 5.9,
+  "raw_close": 5.9
+ },
+ "sz002790": {
+  "date": "2026-12-18",
+  "close_qfq": 5.26,
+  "raw_close": 5.26
+ },
+ "sz002912": {
+  "date": "2026-12-18",
+  "close_qfq": 21.75,
+  "raw_close": 21.75
+ },
+ "sz300072": {
+  "date": "2026-12-18",
+  "close_qfq": 3.07,
+  "raw_close": 3.07
+ },
+ "sz300180": {
+  "date": "2026-12-18",
+  "close_qfq": 3.6,
+  "raw_close": 3.6
+ },
+ "sz300248": {
+  "date": "2026-12-18",
+  "close_qfq": 7.73,
+  "raw_close": 7.73
+ },
+ "sz300360": {
+  "date": "2026-12-18",
+  "close_qfq": 11.26,
+  "raw_close": 11.26
+ },
+ "sz300374": {
+  "date": "2026-12-18",
+  "close_qfq": 8.13,
+  "raw_close": 8.13
+ },
+ "sz300478": {
+  "date": "2026-12-18",
+  "close_qfq": 27.3,
+  "raw_close": 27.3
+ },
+ "sz300494": {
+  "date": "2026-12-18",
+  "close_qfq": 8.69,
+  "raw_close": 8.69
+ },
+ "sz300579": {
+  "date": "2026-12-18",
+  "close_qfq": 26.02,
+  "raw_close": 26.02
+ },
+ "sz300662": {
+  "date": "2026-12-18",
+  "close_qfq": 21.28,
+  "raw_close": 21.28
+ },
+ "sz300664": {
+  "date": "2026-12-18",
+  "close_qfq": 4.03,
+  "raw_close": 4.03
+ },
+ "sz300678": {
+  "date": "2026-12-18",
+  "close_qfq": 19.69,
+  "raw_close": 19.69
+ },
+ "sz300753": {
+  "date": "2026-12-18",
+  "close_qfq": 17.61,
+  "raw_close": 17.61
+ },
+ "sz300759": {
+  "date": "2026-12-18",
+  "close_qfq": 47.49,
+  "raw_close": 47.49
+ },
+ "sz300891": {
+  "date": "2026-12-18",
+  "close_qfq": 5.67,
+  "raw_close": 5.67
+ },
+ "sz301023": {
+  "date": "2026-12-18",
+  "close_qfq": 26.51,
+  "raw_close": 26.51
+ },
+ "sz301179": {
+  "date": "2026-12-18",
+  "close_qfq": 15.95,
+  "raw_close": 15.95
+ },
+ "sz301376": {
+  "date": "2026-12-18",
+  "close_qfq": 22.59,
+  "raw_close": 22.59
+ },
+ "sz301491": {
+  "date": "2026-12-18",
+  "close_qfq": 36.14,
+  "raw_close": 36.14
+ },
+ "sz301533": {
+  "date": "2026-12-18",
+  "close_qfq": 27.23,
+  "raw_close": 27.23
+ }
+}

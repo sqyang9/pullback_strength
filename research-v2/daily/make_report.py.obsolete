@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+import os, json, base64
+import numpy as np, pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+plt.rcParams["font.sans-serif"] = ["Noto Sans CJK JP","WenQuanYi Micro Hei","DejaVu Sans"]
+plt.rcParams["axes.unicode_minus"] = False
+
+BASE = os.path.expanduser("~/workspace/pullback-replication")
+OUT = os.path.join(BASE, "daily", "2026-12-18")
+res = json.load(open(os.path.join(OUT, "scan_result.json")))
+mkt = pd.read_csv(os.path.join(OUT, "market.csv"), parse_dates=["date"]).tail(250)
+forming = pd.read_csv(os.path.expanduser("~/workspace/proactivity/pullback-scan-2026-12-18/forming.csv"))
+
+# --- market state 3-panel chart ---
+fig, axes = plt.subplots(3, 1, figsize=(11, 8), sharex=True,
+                         gridspec_kw=dict(height_ratios=[2,1,1], hspace=0.08))
+ax = axes[0]
+ax.plot(mkt.date, mkt.idx, color="#1565c0", lw=1.4, label="全市场等权指数")
+ax.plot(mkt.date, mkt.ma60, color="#ef6c00", lw=1.2, label="MA60")
+ax.plot(mkt.date, mkt.ma20, color="#9e9e9e", lw=0.8, ls="--", label="MA20")
+ax.set_ylabel("指数"); ax.legend(loc="lower left", fontsize=9); ax.grid(alpha=0.25)
+m = res["mkt"]
+ax.set_title(f"市场状态：{res['state']}（2026-12-18 收盘）  距250日高 {m['dd250']:.1%}  "
+             f"breadth {m['breadth60']:.0%}  今日等权 {m['ret']:+.2%}", fontsize=12)
+ax = axes[1]
+ax.fill_between(mkt.date, mkt.dd250*100, 0, color="#c62828", alpha=0.35)
+ax.axhline(-20, color="#c62828", ls="--", lw=1); ax.axhline(-10, color="#9e9e9e", ls=":", lw=1)
+ax.text(mkt.date.iloc[3], -19, "熊末线 -20%", color="#c62828", fontsize=9)
+ax.set_ylabel("距250日高 %"); ax.grid(alpha=0.25)
+ax = axes[2]
+ax.plot(mkt.date, mkt.breadth60*100, color="#2e7d32", lw=1.3)
+ax.axhline(50, color="#9e9e9e", ls="--", lw=1)
+ax.fill_between(mkt.date, mkt.breadth60*100, 50, where=mkt.breadth60>0.5, color="#2e7d32", alpha=0.25)
+ax.fill_between(mkt.date, mkt.breadth60*100, 50, where=mkt.breadth60<=0.5, color="#c62828", alpha=0.20)
+ax.set_ylabel("breadth %\n(站上MA60)"); ax.grid(alpha=0.25)
+fig.text(0.01, 0.005, "适用环境：平台回踩/VCP 适合强势·震荡（顺势）；trough长底部适合熊末深跌（逆势等确认）。当前为熊末，顺势形态信号荒属正常。",
+         fontsize=9, color="#424242")
+plt.tight_layout(rect=[0,0.03,1,1])
+plt.savefig(os.path.join(OUT, "market_state.png"), dpi=130); plt.close()
+
+# --- K-line charts: top forming platform names from bars_cache ---
+bars = pd.read_csv(os.path.expanduser("~/workspace/proactivity/pullback-scan-2026-12-18/bars_cache.csv.gz"),
+                   parse_dates=["day"])
+charts = []
+picks = forming.head(3)
+for _, s in picks.iterrows():
+    sym = ("sh" if s.code >= 600000 else "sz") + str(int(s.code)).zfill(6)
+    d = bars[bars.symbol == sym].tail(120).reset_index(drop=True)
+    if len(d) < 30: continue
+    fig, ax = plt.subplots(figsize=(11, 4.6))
+    for j, row in d.iterrows():
+        col = "#d32f2f" if row.close >= row.open else "#2e7d32"
+        ax.plot([j,j],[row.low,row.high],color=col,lw=0.7)
+        ax.add_patch(Rectangle((j-0.35,min(row.open,row.close)),0.7,
+                     max(abs(row.close-row.open), row.close*0.0005),color=col))
+    for w in (20,60):
+        ax.plot(d.close.rolling(w).mean().values, lw=1, label=f"MA{w}")
+    ax.axhline(s.P, color="purple", ls=":", lw=1.4)
+    ax.text(0, s.P*1.01, f"pivot/失效位 P={s.P:.2f}", color="purple", fontsize=9)
+    ax.axhline(s.close_T0, color="blue", ls=":", lw=1)
+    ax.text(0, s.close_T0*1.01, f"突破日收盘 {s.close_T0:.2f}（确认价须低于此）", color="blue", fontsize=9)
+    ax.set_title(f"{int(s.code):06d} {s['name']}  平台形成中（未确认） 现价{s.cur:.2f}  还差：{s.missing}",
+                 fontsize=10.5)
+    ticks = range(0, len(d), 20)
+    ax.set_xticks(list(ticks)); ax.set_xticklabels([str(d.day[t].date()) for t in ticks], rotation=25, fontsize=8)
+    ax.legend(fontsize=8); ax.grid(alpha=0.2)
+    plt.tight_layout()
+    fn = f"kline_{sym}.png"; plt.savefig(os.path.join(OUT, fn), dpi=130); plt.close()
+    charts.append(fn)
+print("charts", charts)
+json.dump(charts, open(os.path.join(OUT,"charts.json"),"w"))

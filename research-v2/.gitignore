@@ -1,0 +1,33 @@
+# 行情数据（体积大，用 scripts/fetch_data.py / fetch_delisted.py 重新拉取）
+data/
+data_delisted/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 中间产物与日志
+*.pkl
+*.pkl.gz
+*.log
+*.tmp
+
+# 大体积中间 CSV（可由对应脚本重生成；results/ 下的关键结果表已入库，不受影响）
+/expand_pool*.csv
+/candidates*.csv
+/trough2_signals*.csv
+/winners_waves*.csv
+/forming_episodes*.csv
+/breakout_ledger_*.csv
+
+# 每日扫描的原始输出（报告 md/html 可按需入库，原始大文件不入库）
+daily/*/market.csv
+daily/*/scan_result.json
+
+# 系统与编辑器
+.DS_Store
+.idea/
+.vscode/
