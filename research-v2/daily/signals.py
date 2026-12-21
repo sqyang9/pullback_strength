@@ -80,12 +80,28 @@ def update_one(sym):
         changed = True
     merged = [by_day[d] for d in sorted(by_day)]
     if changed:
-        with open(path, "wb") as fh:
+        # atomic replace: a killed run must never leave a truncated pkl
+        # (load_raw would silently drop that stock from the pool)
+        tmp = path + f".tmp{os.getpid()}.{sym}"
+        with open(tmp, "wb") as fh:
             pickle.dump({"kline": merged, "factor": new_fac}, fh)
+        os.replace(tmp, path)
     return sym, ("updated" if changed else "same"), merged[-1]["day"] if merged else None
 
 def update_universe(syms, workers=16):
     res, fail = {}, []
+    prog_path = os.path.join(BASE, "daily", "update_progress.json")
+    def checkpoint(done):
+        try:
+            tmp = prog_path + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump({"done": done, "total": len(syms),
+                           "fail": len(fail),
+                           "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, fh)
+            os.replace(tmp, prog_path)
+        except Exception:
+            pass
+    checkpoint(0)
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = {ex.submit(update_one, s): s for s in syms}
         for fut in as_completed(futs):
@@ -94,6 +110,9 @@ def update_universe(syms, workers=16):
                 res[sym] = (status, last)
             except Exception as e:
                 fail.append((futs[fut], str(e)[:120]))
+            if (len(res) + len(fail)) % 500 == 0:
+                checkpoint(len(res) + len(fail))
+    checkpoint(len(res) + len(fail))
     return res, fail
 
 def fetch_csi_all(cache_path=None):
