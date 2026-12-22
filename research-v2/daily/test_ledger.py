@@ -170,6 +170,181 @@ def main():
                                                exec_created=False)
           and len(rows(raw)) == 3 and len(rows(exe)) == 4)
 
+    # --- 价格校验 → 待核验（NaN/Inf/非正/缺失/无法解析）---
+    NAN, INF = float("nan"), float("inf")
+    for label, op, inv in [
+            ("开盘NaN", NAN, 10.0), ("开盘+Inf", INF, 10.0),
+            ("开盘-Inf", -INF, 10.0), ("开盘0", 0.0, 10.0),
+            ("开盘负", -1.0, 10.0), ("开盘缺失", None, 10.0),
+            ("开盘字符串nan", "nan", 10.0), ("开盘无法解析", "abc", 10.0),
+            ("开盘布尔", True, 10.0),
+            ("失效NaN", 10.6, NAN), ("失效+Inf", 10.6, INF),
+            ("失效0", 10.6, 0.0), ("失效负", 10.6, -3.0),
+            ("失效缺失", 10.6, None)]:
+        st, rs = L.classify_executable(op, inv)
+        check(f"{label}→待核验", st == "待核验" and "待核验" in rs, rs)
+    check("待核验非终局", "待核验" in L.ALL_STATUSES
+          and "待核验" not in L.TERMINAL_STATUSES)
+    check("一字涨停+开盘NaN→待核验(不判未成交)",
+          L.classify_executable(NAN, 10.0,
+                                limit_up_one_word=True)[0] == "待核验")
+    check("停牌开盘NaN不校验→等待",
+          L.classify_executable(NAN, 10.0, suspended=True)[0] == "等待")
+    check("停牌失效NaN→待核验(不被等待掩盖)",
+          L.classify_executable(None, NAN, suspended=True)[0] == "待核验")
+    check("停牌超5日+失效Inf→待核验(不判取消)",
+          L.classify_executable(None, INF, suspended=True,
+                                wait_days=6)[0] == "待核验")
+
+    # 原始账坏价整批拒绝（Inf 以前能过 >0 检查）
+    for label, bad in [("确认价Inf", dict(confirm_price=INF)),
+                       ("失效价NaN", dict(invalid_price=NAN)),
+                       ("确认价0", dict(confirm_price=0))]:
+        try:
+            L.append_raw([dict(sigs[0], **bad)], recorded_at=REC,
+                         path=os.path.join(tmp, "bad2.csv"))
+            check(f"原始账{label}应抛错", False)
+        except ValueError:
+            check(f"原始账{label}拒绝入账", True)
+
+    # --- append_executable 待核验落账 + 修正后可再判终局 ---
+    exe2 = os.path.join(tmp, "exe2.csv")
+    v1 = L.append_executable([
+        dict(base[0], check_date="2026-12-23", open_price=NAN)],
+        recorded_at=REC, path=exe2)
+    got2 = rows(exe2)
+    check("待核验落账+返回值报告", len(v1["added"]) == 1
+          and len(v1["pending_verification"]) == 1
+          and got2[0]["status"] == "待核验"
+          and got2[0]["open_price"] == "nan"
+          and "开盘价为NaN" in got2[0]["reason"], str(got2))
+    pend2 = {p["code"]: p for p in L.pending_executable(raw, exe2)}
+    check("待核验仍在pending且verify_days=1",
+          pend2[base[0]["code"]]["verify_days"] == 1
+          and pend2[base[0]["code"]]["wait_days"] == 0)
+    v2 = L.append_executable([  # 同日数据修正，再判终局
+        dict(base[0], check_date="2026-12-23", open_price=10.6)],
+        recorded_at=REC, path=exe2)
+    check("待核验修正后同日判可执行", len(v2["added"]) == 1
+          and rows(exe2)[-1]["status"] == "可执行"
+          and base[0]["code"] not in
+          {p["code"] for p in L.pending_executable(raw, exe2)})
+    # 预判状态带坏价：原状态不采信，改判待核验
+    v3 = L.append_executable([
+        dict(base[1], check_date="2026-12-23", status="可执行",
+             open_price=INF)],
+        recorded_at=REC, path=exe2)
+    check("预判可执行+开盘Inf→改判待核验",
+          rows(exe2)[-1]["status"] == "待核验"
+          and "原状态「可执行」未采信" in rows(exe2)[-1]["reason"]
+          and len(v3["pending_verification"]) == 1)
+    # 预判等待（停牌语义）开盘 NaN 不改判；预判待核验可直接入账
+    L.append_executable([
+        dict(base[2], check_date="2026-12-23", status="等待",
+             open_price=NAN)], recorded_at=REC, path=exe2)
+    check("预判等待+开盘NaN保持等待", rows(exe2)[-1]["status"] == "等待")
+    L.append_executable([
+        dict(base[2], check_date="2026-12-24", status="待核验",
+             reason="数据源异常")], recorded_at=REC, path=exe2)
+    check("预判待核验直接入账", rows(exe2)[-1]["status"] == "待核验")
+
+    # --- 执行日期早于信号日期：整批拒绝入账 ---
+    exe3 = os.path.join(tmp, "exe3.csv")
+    try:
+        L.append_executable([
+            dict(base[0], check_date="2026-12-23", open_price=10.6),
+            dict(base[1], check_date="2026-12-21", open_price=20.4)],
+            recorded_at=REC, path=exe3)  # 第二行 check 早于 signal
+        check("日期倒挂应抛错", False)
+    except ValueError as e:
+        check("执行日期早于信号日期整批拒绝(好行也不写)",
+              "早于信号日期" in str(e)
+              and (not os.path.exists(exe3) or rows(exe3) == []), str(e))
+    for label, row in [
+            ("check日期不存在", dict(base[0], check_date="2026-02-30",
+                                     open_price=10.6)),
+            ("signal日期格式坏", dict(base[0], signal_date="2026/12/22",
+                                      check_date="2026-12-23",
+                                      open_price=10.6))]:
+        try:
+            L.append_executable([row], recorded_at=REC, path=exe3)
+            check(f"{label}应抛错", False)
+        except ValueError:
+            check(f"{label}拒绝入账", True)
+    same_day = L.append_executable([
+        dict(base[0], check_date="2026-12-22", open_price=10.6)],
+        recorded_at=REC, path=exe3)
+    check("执行日期=信号日期不拒(仅早于拒绝)", len(same_day["added"]) == 1)
+
+    # --- replay_check 字段比对 ---
+    full = dict(signal_date="2026-12-22", code="600001", sym="sh600001",
+                name="甲", pattern="平台", confirm_price=10.5,
+                invalid_price=10.0, anchor_date="2026-12-03",
+                risk_width=(10.5 - 10.0) / 10.5,
+                strategy_version="v1")
+    check("回放全字段相同一致",
+          L.replay_check([full], [dict(full)])["consistent"])
+    for field, changed in [("confirm_price", 10.51),
+                           ("invalid_price", 9.99),
+                           ("anchor_date", "2026-12-04"),
+                           ("risk_width", 0.06),
+                           ("strategy_version", "v2")]:
+        r = L.replay_check([full], [dict(full, **{field: changed})])
+        check(f"回放字段不一致报警:{field}",
+              not r["consistent"] and r["common"] == 1
+              and [d["field"] for d in r["field_differences"]] == [field]
+              and r["only_in_yesterday"] == []
+              and r["only_in_today"] == [],
+              str(r["field_differences"]))
+    # 别名跨形态可比：scan 行(E/P/t0_date/width/definition_hash)
+    # vs 归一化行(confirm/invalid/anchor/risk_width/strategy_version)
+    scan_row = dict(sym="sh600001", date="2026-12-22", name="甲",
+                    pattern="平台", E=10.5, P=10.0,
+                    t0_date="2026-12-03", width=(10.5 - 10.0) / 10.5,
+                    definition_hash="v1")
+    check("回放别名字段等价一致",
+          L.replay_check([scan_row], [full])["consistent"])
+    # 原始账 4 位小数舍入噪声不报警，1 分钱变化报警
+    check("回放价格舍入差5e-5不报警",
+          L.replay_check([full], [dict(full, confirm_price=10.50005,
+                                       risk_width=full["risk_width"])])
+          ["consistent"])
+    # 风险宽度未给时由确认/失效价推导比对
+    no_width = {k: v for k, v in full.items() if k != "risk_width"}
+    r = L.replay_check([no_width], [dict(no_width, invalid_price=9.5)])
+    check("回放推导风险宽度随失效价变化报警",
+          [d["field"] for d in r["field_differences"]]
+          == ["invalid_price", "risk_width"], str(r["field_differences"]))
+    # 字段只在一边：不判不一致，但明示未比（原始账 vs extract 形态）
+    no_version = {k: v for k, v in full.items()
+                  if k != "strategy_version"}
+    r = L.replay_check([full], [no_version])
+    check("回放单边缺字段不报警但记uncompared",
+          r["consistent"] and r["uncompared_fields"] == [
+              dict(key=("2026-12-22", "600001", "平台"),
+                   field="strategy_version", present_in="昨日")],
+          str(r["uncompared_fields"]))
+    # 两边同为 NaN/Inf 不是一致
+    for label, bad in [("NaN", NAN), ("Inf", INF)]:
+        r = L.replay_check([dict(full, confirm_price=bad)],
+                           [dict(full, confirm_price=bad)])
+        check(f"回放两边同为{label}仍报警",
+              not r["consistent"]
+              and "confirm_price" in
+              [d["field"] for d in r["field_differences"]])
+    # 既定接线形态：昨日原始账行(字符串价+definition_hash)
+    # vs 今日 extract 行(全精度价、无版本/锚点) 不误报
+    r = L.replay_check(rows(raw), sigs)
+    check("回放原始账行vs extract行一致",
+          r["consistent"] and r["common"] == 3
+          and {u["field"] for u in r["uncompared_fields"]}
+          == {"strategy_version"}, str(r["uncompared_fields"]))
+    # 同名单重复键报警，不静默覆盖
+    r = L.replay_check([full, dict(full, confirm_price=99.0)], [full])
+    check("回放昨日名单重复键报警",
+          not r["consistent"] and len(r["duplicates"]) == 1
+          and r["field_differences"] == [], str(r["duplicates"]))
+
     print(f"\n全部 {len(PASS)} 项通过（临时目录 {tmp}，真实账本未碰）")
 
 

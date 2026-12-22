@@ -9,7 +9,7 @@
 | 账 | 文件 | 记什么 | 规矩 |
 |---|---|---|---|
 | 原始信号账 | `quiz/raw_signal_ledger.csv`（新建，仅表头） | T 日收盘满足最终定义的新确认信号：signal_date, code, sym, name, pattern（平台/VCP/trough）, confirm_price, invalid_price, recorded_at, definition_hash | append-only，永不删改；trough T 日即入账不等 T+1；同 (signal_date,code,pattern) 重复入账幂等跳过并报告 |
-| 可执行账 | `quiz/executable_ledger.csv`（新建，仅表头） | T+1 起逐笔状态行：可执行 / 放弃（开盘≤失效位）/ 未成交（一字涨停）/ 等待（停牌顺延）/ 取消（停牌等待超 5 日），含 check_date, open_price, invalid_price, reason | 只追加；终局状态（可执行/放弃/未成交/取消）写入后同一信号拒绝再判；等待可多行顺延 |
+| 可执行账 | `quiz/executable_ledger.csv`（新建，仅表头） | T+1 起逐笔状态行：可执行 / 放弃（开盘≤失效位）/ 未成交（一字涨停）/ 等待（停牌顺延）/ 取消（停牌等待超 5 日）/ 待核验（开盘价或失效价 NaN/Inf/非正/缺失/无法解析），含 check_date, open_price, invalid_price, reason | 只追加；终局状态（可执行/放弃/未成交/取消）写入后同一信号拒绝再判；等待/待核验非终局可再判；check_date 早于 signal_date 整批拒绝入账 |
 | 主观账 | `quiz/subjective_trades.csv`（已有，未动） | endu 主观交易（兰生股份那笔） | 独立记账，不混入前瞻记录 |
 | （原样保留） | `quiz/forward_record.csv`（未动，仍空表头） | 可执行口径前瞻记录 | 保持原样；目前没有任何代码写它（靠盘前任务流程人工/代理写入），接线时要一并定死谁写 |
 
@@ -25,11 +25,19 @@ trough 确认价=close、失效位=stop（20 日低点）；VCP 确认价=close�
 `pending_executable()` 列待判 T+1 的信号（含已等待天数）；
 `classify_executable(open, invalid, suspended=, limit_up_one_word=, wait_days=)`；
 `append_executable(rows, ...)`（给 status 或给开盘价自动判定）；
-`replay_check(昨日名单, 今日重扫名单)` 输出一致/差异明细，
-原因分类先占位「待分类（跳空剔除/数据修正/除权/未知）」。
-测试：`daily/test_ledger.py`，合成信号 32 项全过（入账、幂等、
+`replay_check(昨日名单, 今日重扫名单)` 输出一致/差异明细：
+键集合差异外，共同键还逐字段比对确认价/失效价/锚点日期
+（anchor_date/t0_date）/风险宽度（risk_width/width，未给按
+(确认价-失效价)/确认价推导）/策略版本
+（strategy_version/definition_hash），数值容差 1e-4 吸收
+原始账 4 位小数舍入；字段只在一边出现记 `uncompared_fields`
+不判不一致（原始账行带 definition_hash、extract 行不带）；
+同名单重复键报警。原因分类先占位
+「待分类（跳空剔除/数据修正/除权/未知）」。
+测试：`daily/test_ledger.py`，合成信号 78 项全过（入账、幂等、
 跳空放弃、一字涨停未成交、停牌等待→复牌可执行、终局拒绝再判、
-回放差异报警、坏行整批拒绝、表头不截断）。
+价格异常→待核验、执行日期倒挂整批拒绝、回放键+字段差异报警、
+坏行整批拒绝、表头不截断）。
 
 ## 今晚接线需要改哪几行（待 endu 一句确认，本次未做）
 
@@ -74,7 +82,7 @@ trough 确认价=close、失效位=stop（20 日低点）；VCP 确认价=close�
 - T+1 开盘/停牌/一字涨停取数代码未写（见上第 3 条）。
 - 60 日评分脚本未写（信号还没攒，写了也无数据可验；接线后按上节口径补）。
 - 回放差异的原因分类是占位，真出现差异时需人工归类后回填流程。
-- 代码已推 GitHub research-v2 分支（标注未接线）、没发邮件、没补历史信号进新账（新账从接线日起记，
+- 没推 GitHub、没发邮件、没补历史信号进新账（新账从接线日起记，
   历史 778 笔不回填，避免把重扫结果冒充当时记录）。
 
 ## 未动证明（2026-12-22 本次工作前后 sha256 一致）
