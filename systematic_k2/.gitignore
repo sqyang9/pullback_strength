@@ -1,0 +1,5 @@
+# Personal capital order cards & live position/ledger CSVs stay local
+reports/
+ledger/
+__pycache__/
+*.pyc

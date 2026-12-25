@@ -1,0 +1,5 @@
+# Local heavy intermediate caches & raw CSV tables stay local
+*.npz
+*.csv
+__pycache__/
+*.pyc
