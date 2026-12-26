@@ -28,7 +28,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
-plt.rcParams["font.sans-serif"] = ["Noto Sans CJK JP", "WenQuanYi Micro Hei", "DejaVu Sans"]
+plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "Noto Sans CJK JP", "WenQuanYi Micro Hei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signals as S
@@ -165,10 +165,27 @@ def holding_trading_days(bar_dates, buy_date, report_date):
 def main():
     date = sys.argv[1] if len(sys.argv) > 1 else sorted(
         os.path.basename(d) for d in glob.glob(os.path.join(BASE, "daily", "20*")))[-1]
-    IN = os.path.join(BASE, "daily", date)
+    IN = os.environ.get("PULLBACK_RUN") or os.path.join(BASE, "daily", date)
     OUT = sys.argv[2] if len(sys.argv) > 2 else IN
     os.makedirs(OUT, exist_ok=True)
     res = json.load(open(os.path.join(IN, "scan_result.json")))
+    if res["cut"] != date:
+        raise ValueError("报告日期与扫描截止日期不符")
+    local = bool(os.environ.get("PULLBACK_RUN"))
+
+    def bar_path(sym):
+        if local:
+            return os.path.join(os.environ["PULLBACK_BARS"], sym + ".parquet")
+        return os.path.join(S.DATA, sym + ".pkl")
+
+    def read_bars(path):
+        if local:
+            return pd.read_parquet(path)
+        return S.qfq_df(*S.load_raw(path), min_bars=200)
+
+    def find_symbol(code):
+        return next((p + code for p in ("sh", "sz", "bj")
+                     if os.path.isfile(bar_path(p + code))), None)
     mkt = pd.read_csv(os.path.join(IN, "market.csv"), parse_dates=["date"]).tail(250)
 
     # ---- forming trigger derivation (presentation only, from existing fields) ----
@@ -185,7 +202,7 @@ def main():
             d = lo / c - 1
             return dict(lo=lo, hi=hi, dist=d, label=f"需涨{d:.1%}（+{lo-c:.2f}元）至{lo:.2f}")
         if c >= hi:
-            d = c / hi - 1
+            d = 1 - hi / c
             return dict(lo=lo, hi=hi, dist=d, label=f"需回落{d:.1%}（-{c-hi:.2f}元）至{hi:.2f}下方")
         return dict(lo=lo, hi=hi, dist=0.0, label="现价已在确认价区内（距触发0）")
 
@@ -204,8 +221,8 @@ def main():
         return ma20, ma20 / x["close"] - 1
 
     # ---- probability reference: full / 2017+ / friction-net ----
-    detail = pd.read_csv(os.path.join(BASE, "signal_reference_v2_detail.csv"), parse_dates=["date"])
-    execs = pd.read_csv(os.path.join(BASE, "executable_signals.csv"), parse_dates=["signal_date"])
+    detail = pd.read_csv(os.path.join(BASE, "results", "signal_reference_v2_detail.csv"), parse_dates=["date"])
+    execs = pd.read_csv(os.path.join(BASE, "results", "executable_signals.csv"), parse_dates=["signal_date"])
     FORMS = [("平台均衡", "平台", "platform"), ("VCP严格", "VCP", "vcp"), ("trough长底部", "trough", "trough")]
     prob = {}
     for form, eform, key in FORMS:
@@ -268,13 +285,12 @@ def main():
     ax.set_ylabel("breadth %\n(站上MA60)"); ax.grid(alpha=0.25)
     fig.text(0.01, 0.005, "适用环境：平台回踩/VCP 适合强势·震荡（顺势）；trough长底部适合熊末深跌（逆势等确认）。",
              fontsize=9, color="#424242")
-    plt.tight_layout(rect=[0, 0.03, 1, 1])
+    fig.subplots_adjust(bottom=0.10, top=0.93, left=0.10, right=0.97)
     plt.savefig(os.path.join(OUT, "market_state.png"), dpi=130); plt.close()
 
     # ---- K-line charts from qfq data (same caliber as signals) ----
     def kchart(sym, title, lines, fn):
-        raw, fac = S.load_raw(os.path.join(S.DATA, sym + ".pkl"))
-        df = S.qfq_df(raw, fac, 200)
+        df = read_bars(bar_path(sym))
         df = df[df.date <= pd.Timestamp(date)].tail(120).reset_index(drop=True)
         fig, ax = plt.subplots(figsize=(11, 4.6))
         for j, row in df.iterrows():
@@ -326,8 +342,7 @@ def main():
         if pos["remaining"] <= 0:
             continue
         code = pos["code"]
-        sym = next((p + code for p in ("sh", "sz", "bj")
-                    if os.path.exists(os.path.join(S.DATA, p + code + ".pkl"))), None)
+        sym = find_symbol(code)
         fn = f"kline_{sym}.png" if sym else None
         if sym and fn not in charts:
             form = next((x for x in res["platform_forming"] if x["sym"] == sym), None)
@@ -351,8 +366,8 @@ def main():
             elif kind == "platform":
                 out.append(f"| {x['date'][5:]} | {x['sym'][2:]} {x['name']} | {x['E']:.2f} | {x['P']:.2f} | {x['width']:.1%} |")
             else:
-                out.append(f"| {x['date'][5:]} | {x['sym'][2:]} {x['name']} | {x['close']:.2f} | {x['pivot']:.2f} | {x['stop']:.2f} | {x['depths']} |")
-        return "\n".join(out) if out else "| - | 无 | - | - | - | - |"
+                out.append(f"| {x['date'][5:]} | {x['sym'][2:]} {x['name']} | {x['close']:.2f} | {x['pivot']:.2f} | {x['stop']:.2f} | {x['stop_fixed']:.2f} | {x['depths']} |")
+        return "\n".join(out) if out else "| - | 无 |" + " - |" * {"platform": 3, "vcp": 5, "trough": 4}[kind]
 
     def trough_row(x):
         ma20, need = trough_trigger(x)
@@ -376,12 +391,11 @@ def main():
     report_dt = pd.Timestamp(date)
     for pos in subj_positions:
         code, cost, stop, shares = pos["code"], pos["cost"], pos["stop"], pos["remaining"]
-        cand = [os.path.join(S.DATA, p + code + ".pkl") for p in ("sh", "sz", "bj")]
-        path = next((p for p in cand if os.path.exists(p)), None)
+        sym = find_symbol(code)
+        path = bar_path(sym) if sym else None
         close_now, bars = None, None
         if path:
-            raw, fac = S.load_raw(path)
-            bars = S.qfq_df(raw, fac, 200)
+            bars = read_bars(path)
             bars = bars[bars.date <= report_dt]
             if len(bars):
                 close_now = float(bars.close.iloc[-1])
@@ -499,12 +513,13 @@ def main():
     new_today = {k: sum(1 for x in res[k] if x["date"] == date)
                  for k in ("platform_sig", "vcp_sig", "trough_sig")}
     荒 = "今日三形态均无新确认，信号荒。" if not any(new_today.values()) else ""
+    index_title = f"中证全指（000985）{idx['close']:.0f}点" if "close" in idx else idx_label
     md = f"""# 盘前报告 {date}（收盘后）· 口径一信号参考
 
 **市场状态一句话：{res['state']}。今日新确认：平台{new_today['platform_sig']}只、VCP{new_today['vcp_sig']}只、trough{new_today['trough_sig']}只。{荒}近15个交易日累计确认：平台{len(res['platform_sig'])}只、VCP{len(res['vcp_sig'])}只、trough{len(res['trough_sig'])}只。**
 
 ## 市场状态：{res['state']}
-中证全指（000985）{idx.get('close', float('nan')):.0f}点，距250日高 {dd_show:.1%}（熊末线-20%，阈值原按自制等权指数标定；等权口径距高{m['dd250']:.1%}、判定{idx.get('state_eq', res['state'])}，{'与中证全指判定一致' if idx.get('state_eq') == res['state'] else '与中证全指判定不同，以中证全指为准'}），站上MA60股票占比 {m['breadth60']:.0%}，今日中证全指 {ret_show:+.2%}、上涨家数占比 {m['adv']:.0%}。指数在MA20{'上方' if idx.get('above_ma20', m['above_ma20']) else '下方'}、MA60{'上方' if idx.get('above_ma60', m['above_ma60']) else '下方'}。相对强度：全市场 {res['rs']['share_gt_m15']:.0%} 的股票RS距60日高在-15%以内，RS接近新高（>-5%）的 {res['rs']['share_gt_m05']:.0%}。
+{index_title}，距250日高 {dd_show:.1%}（熊末线-20%，阈值原按自制等权指数标定；等权口径距高{m['dd250']:.1%}、判定{idx.get('state_eq', res['state'])}，{'与中证全指判定一致' if 'close' in idx and idx.get('state_eq') == res['state'] else ('与中证全指判定不同，以中证全指为准' if 'close' in idx else '中证全指不可用')}），站上MA60股票占比 {m['breadth60']:.0%}，今日{idx_label} {ret_show:+.2%}、上涨家数占比 {m['adv']:.0%}。指数在MA20{'上方' if idx.get('above_ma20', m['above_ma20']) else '下方'}、MA60{'上方' if idx.get('above_ma60', m['above_ma60']) else '下方'}。相对强度：全市场 {res['rs']['share_gt_m15']:.0%} 的股票RS距60日高在-15%以内，RS接近新高（>-5%）的 {res['rs']['share_gt_m05']:.0%}。
 适用环境：平台/VCP适合强势·震荡，trough适合熊末深跌。
 
 ![市场状态](market_state.png)
@@ -512,10 +527,10 @@ def main():
 ## 三形态名单（定义与回测一致：前复权、锚点首次突破、回测同款去重）
 
 ### trough长底部
-近15个交易日新确认{len(res['trough_sig'])}只（20日间隔去重后）：
+近15个交易日新确认{len(res['trough_sig'])}只（20日间隔去重后）。当日信号待下一交易日开盘核验，若开盘不高于失效位，后续名单会剔除。
 | 确认日 | 标的 | 确认价 | 现价 | 失效位 | 相对强度 |
 |---|---|---:|---:|---:|---|
-{sig_rows(res['trough_sig'][-15:], 'trough')}
+{sig_rows(res['trough_sig'], 'trough')}
 {prob_line('trough')}
 形成中（长底部+相对强度过关、差放量站上MA20）共{res['trough_form_n']}只，按距MA20由近到远排序{'全列' if len(t_ranked) <= 8 else '只列最近8只、其余不列'}。触发价为由现价与距MA20推导的MA20参考价（MA20每日移动，确认须收盘站上当日MA20且放量、确认日量比≥1.2；量比列为今日值），失效位为20日低点。三类形成中里trough信息量最高：历史形成中转化约8.2%、埋伏口径约+0.64R（样本内），值得盯放量站上MA20那一下，但没确认前不算信号：
 | 标的 | 现价 | 触发价（参考） | 距触发 | 失效位 | 今日量比 | 相对强度 |
@@ -526,7 +541,7 @@ def main():
 近15个交易日新确认{len(res['platform_sig'])}只：
 | 确认日 | 标的 | 确认价 | 失效位(pivot) | 宽度 |
 |---|---|---:|---:|---:|
-{sig_rows(res['platform_sig'], 'platform')}
+{sig_rows(sorted(res['platform_sig'], key=lambda r: r['date']), 'platform')}
 {prob_line('platform')}
 形成中（首次突破锚点+前置结构过关、未确认）共{res['platform_forming_n']}只，只推距确认价区最近{len(p_top5)}只、其余{res['platform_forming_n']-len(p_top5)}只不列。排序口径：现价到确认价区最近边缘的距离（区内记0，同距按还差条件数少者优先）。确认价区由冻结定义推导：确认收盘宽度（确认价-pivot）/确认价须在3%–6%且低于突破日收盘，即[pivot/0.97, min(pivot/0.94, 突破日收盘))，只是价格条件，量比/TR/ATR门槛见「还差」列，价格到位不等于确认；失效位=pivot，收盘跌回pivot下方此锚点失效。注意：{res['platform_forming_n']}只里{p_empty_n}只名单所列锚点的确认价区为空（突破日收盘距pivot不足约3.1%，价格条件无解、此锚点不可能确认，只能等新突破形成新锚点），价格区非空的只有{res['platform_forming_n']-p_empty_n}只，下表从中取最近{len(p_top5)}只。平台形成中历史转化率约0.22%，基本不会确认，纯观察、别提前动手：
 | 标的 | 现价 | 确认价区（参考） | 距触发 | 失效位(pivot) | 还差 | 窗口 |
@@ -535,8 +550,8 @@ def main():
 
 ### VCP严格档
 近15个交易日新确认{len(res['vcp_sig'])}只（40日间隔去重后）：
-| 触发日 | 标的 | 收盘 | 枢轴 | 收缩低点（结构位） | 收缩深度 |
-|---|---|---:|---:|---:|---|
+| 触发日 | 标的 | 收盘 | 枢轴 | 收缩低点（结构位） | 收盘×0.925参考 | 收缩深度 |
+|---|---|---:|---:|---:|---:|---|
 {sig_rows(res['vcp_sig'], 'vcp')}
 {VCP_CALIBER_NOTE}
 {prob_line('vcp')}

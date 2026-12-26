@@ -3,10 +3,9 @@ import os, numpy as np, pandas as pd
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
+import local_data as LD
 BASE=os.path.dirname(os.path.abspath(__file__))
-font_manager.fontManager.addfont("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
-plt.rcParams["font.family"]=font_manager.FontProperties(fname="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").get_name()
-plt.rcParams["axes.unicode_minus"]=False
+LD.setup_cjk_font()
 x=pd.read_csv(os.path.join(BASE,"platform_ta_trades.csv"),parse_dates=["date"])
 out=pd.read_csv(os.path.join(BASE,"platform_ta_stats.csv"))
 

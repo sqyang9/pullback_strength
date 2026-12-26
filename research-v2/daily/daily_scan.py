@@ -9,8 +9,18 @@ import numpy as np, pandas as pd
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signals as S
+from pathlib import Path
+
+RUN = os.environ.get("PULLBACK_RUN")
 
 def load_cut(path, cut, min_bars):
+    if RUN:
+        df = pd.read_parquet(path)
+        if len(df) < min_bars:
+            return None
+        if df.date.iloc[-1] != cut:
+            raise ValueError(f"wrong trading day: {path}")
+        return df
     raw, fac = S.load_raw(path)
     if raw is None:
         return None
@@ -24,14 +34,14 @@ def load_cut(path, cut, min_bars):
 
 def work(args):
     path, cut = args
-    sym = os.path.basename(path)[:-4]
+    sym = Path(path).stem
     df = load_cut(path, cut, 200)
     if df is None:
         return sym, [], {}, [], None, None
     cand = S.platform_candidates(df, sym)
     agg = S.market_agg(df)
     vcp = []
-    df300 = load_cut(path, cut, 300)
+    df300 = (df if len(df) >= 300 else None) if RUN else load_cut(path, cut, 300)
     if df300 is not None:
         vcp = S.vcp_scan(df300, sym)
     return sym, cand, agg, vcp, str(df.date.iloc[-1].date()), float(df.close.iloc[-1])
@@ -44,7 +54,7 @@ def init(midx, confirmed, cut):
 def work2(args):
     """Trough scan + platform forming + RS overview, per stock reload."""
     path = args
-    sym = os.path.basename(path)[:-4]
+    sym = Path(path).stem
     df = load_cut(path, CUT, 200)
     if df is None:
         return [], None, None, None
@@ -69,6 +79,15 @@ def main():
              if not os.path.basename(f).startswith("_")]
     syms = [os.path.basename(f)[:-4] for f in files]
     upd = {"updated": 0, "same": 0, "fail": []}
+    if RUN:
+        if not args.no_update or not args.date:
+            ap.error("Local inputs require --date and --no-update")
+        meta = json.loads((Path(RUN) / "input.json").read_text(encoding="utf8"))
+        syms = sorted(meta["names"])
+        files = [Path(os.environ["PULLBACK_BARS"]) / (sym + ".parquet") for sym in syms]
+        upd["fail"] = meta["fail"]
+    if not files:
+        ap.error("没有行情。请使用 run_all_after_close.cmd")
     if not args.no_update:
         res, fail = S.update_universe(syms)
         upd["updated"] = sum(1 for v in res.values() if v[0] == "updated")
@@ -85,7 +104,7 @@ def main():
             if raw:
                 lasts.append(raw[-1]["day"])
         cut = pd.Timestamp(max(lasts))
-    out_dir = os.path.join(S.BASE, "daily", str(cut.date()))
+    out_dir = RUN or os.path.join(S.BASE, "daily", str(cut.date()))
     os.makedirs(out_dir, exist_ok=True)
     cand_rows, vcp_all, agg = [], [], {}
     last_date, last_close = {}, {}
@@ -97,6 +116,8 @@ def main():
                 last_date[sym] = ld; last_close[sym] = lc
     mkt = S.build_market_from_agg(agg)
     mkt = mkt[(mkt.date <= cut) & (mkt.cnt >= 500)].reset_index(drop=True)
+    if len(mkt) < 251 or mkt.date.iloc[-1] != cut:
+        raise RuntimeError("市场日线不足或截止日不匹配")
     midx = mkt.set_index("date").idx
     cand = pd.DataFrame(cand_rows)
     bal = S.platform_balanced(cand) if len(cand) else cand
@@ -114,7 +135,7 @@ def main():
                 forming.append(pform)
             if rs_val is not None:
                 rs_vals.append(rs_val)
-    names = S.stock_names()
+    names = meta["names"] if RUN else S.stock_names()
     recent_start = mkt.date.iloc[-15] if len(mkt) >= 15 else mkt.date.iloc[0]
     def recent(rows):
         return [r for r in rows if pd.Timestamp(r["date"]) >= recent_start]
@@ -123,7 +144,7 @@ def main():
     trough_form.sort(key=lambda x: -x["gap_ma20"])
     last = mkt.iloc[-1]
     rs_vals = np.array(rs_vals)
-    cover = dict(pool=len(syms), loaded=len(last_date),
+    cover = dict(pool=meta["pool"] if RUN else len(syms), loaded=len(last_date),
                  to_cut=int(sum(1 for d in last_date.values() if d == str(cut.date()))),
                  stale=[[s, d] for s, d in last_date.items() if d != str(cut.date())][:20],
                  update=upd)
@@ -148,9 +169,11 @@ def main():
     idx_info = dict(source="equal_weight_fallback", state_eq=eq_state)
     state = eq_state
     try:
-        csi = S.fetch_csi_all(os.path.join(S.BASE, "daily", "csi000985.csv"))
+        csi = S.fetch_csi_all(None if RUN else os.path.join(S.BASE, "daily", "csi000985.csv"))
         csi = csi[csi.date <= cut].reset_index(drop=True)
         cl = csi.iloc[-1]
+        if cl.date != cut or not np.isfinite(cl.dd250):
+            raise ValueError("中证全指过期或历史不足")
         csi_state = ("熊末深跌" if cl.dd250 < -0.20 else
                      "强势" if (cl.close > cl.ma60 and cl.dd250 > -0.10
                                 and last.breadth60 > 0.5) else "震荡")
@@ -173,7 +196,7 @@ def main():
                        share_gt_m15=float((rs_vals > -0.15).mean()) if len(rs_vals) else None,
                        share_gt_m05=float((rs_vals > -0.05).mean()) if len(rs_vals) else None),
                platform_sig=clean(bal_recent.to_dict("records")) if len(bal_recent) else [],
-               platform_last=clean(bal.tail(1).to_dict("records")) if len(bal) else [],
+               platform_last=clean(bal.sort_values("date").tail(1).to_dict("records")) if len(bal) else [],
                platform_forming=clean(forming), platform_forming_n=len(forming),
                trough_sig=trough_recent,
                trough_form=clean(trough_form[:15]), trough_form_n=len(trough_form),

@@ -4,10 +4,9 @@ import numpy as np,pandas as pd
 import matplotlib; matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
+import local_data as LD
 BASE=os.path.dirname(os.path.abspath(__file__))
-for f in ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc']:
- if os.path.exists(f): font_manager.fontManager.addfont(f)
-plt.rcParams['font.family']='Noto Sans CJK JP'; plt.rcParams['axes.unicode_minus']=False
+LD.setup_cjk_font()
 df=pd.read_csv(os.path.join(BASE,'platform_ta_trades.csv'),parse_dates=['date','entry_date','t0_date'])
 df['score']=(df.ret20_pre>=.15).astype(int)+((df.vol_r>=.95)&(df.vol_r<=2)).astype(int)+(df.min_width_since>=.02).astype(int)+(df.amt20<=1.15e8).astype(int)+(df.ret60_pre<=.10).astype(int)
 df['rs20']=df.ret20_pre-df.mkt_ret20_pre
@@ -41,16 +40,11 @@ for i in order:
  if r.sym in seen: continue
  picked.append(r);seen.add(r.sym)
  if len(picked)==6: break
-names={}
-try: names={r['symbol']:r['name'] for r in json.load(open(os.path.join(BASE,'data/_list.json')))}
-except Exception: pass
-HDR={"Referer":"https://finance.sina.com.cn","User-Agent":"Mozilla/5.0"}
+names=LD.load_names()
 def fetch(sym):
- req=urllib.request.Request("https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol="+sym+"&scale=240&ma=no&datalen=10000",headers=HDR)
- kl=json.loads(urllib.request.urlopen(req,timeout=30).read().decode('utf-8','ignore'))
- x=pd.DataFrame(kl);x['date']=pd.to_datetime(x['day'])
- for c in ['open','high','low','close','volume']: x[c]=x[c].astype(float)
- return x.sort_values('date').drop_duplicates('date').reset_index(drop=True)
+ x=LD.load_raw_df(sym,min_bars=1)
+ if x is None: raise FileNotFoundError(f"local kdata missing: {sym}")
+ return x
 fig,axes=plt.subplots(3,2,figsize=(19,14))
 summ=[]
 for ax,r in zip(axes.flat,picked):

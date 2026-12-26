@@ -14,22 +14,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 
+import local_data as LD
 BASE = os.path.dirname(os.path.abspath(__file__))
 FEE = 0.003
 rng = np.random.default_rng(20261225)
-
-for f in font_manager.findSystemFonts():
-    if "NotoSansCJK" in f:
-        font_manager.fontManager.addfont(f)
-plt.rcParams["font.family"] = "Noto Sans CJK JP"
-plt.rcParams["axes.unicode_minus"] = False
+LD.setup_cjk_font()
 
 z = np.load(os.path.join(BASE, "platform_forward20_paths.npz"))
 P, H, L = z["P"], z["H"], z["L"]
 meta = pd.read_csv(os.path.join(BASE, "platform_forward20_meta.csv"), parse_dates=["entry_date"])
 q = pd.read_csv(os.path.join(BASE, "platform_ta_trades.csv"), parse_dates=["entry_date", "date"])
 j = meta.merge(q.drop(columns=["breadth60", "year"]), on=["sym", "entry_date"], how="left")
-assert len(j) == 9795 and j.entry_width.notna().all() and j.env.notna().all()
+assert len(j) == len(meta) and j.entry_width.notna().all() and j.env.notna().all()
 
 pivot_ret = -j.entry_width.values
 Runit = j.entry_width.values

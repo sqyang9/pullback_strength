@@ -1,13 +1,24 @@
 # ---- 数据与二进制产物（仅保留在本地工作目录，不入库）----
 *.parquet
 *.npy
+*.npz
 *.pkl
 *.pyc
+*.csv.gz
 __pycache__/
 *.log
+/research-v2/local_runs/
 
-# 行情 / 统计明细等 CSV 数据表
+# 行情 / 统计明细等 CSV 数据表（前瞻账本与个人实盘持仓仅留本地）
 *.csv
+
+# 本地复跑生成的站稳跟随图片与个人日报/持仓
+platform_stand_follow_20261225/*.png
+research-v2/quiz/blind/blind50/*.png
+systematic_k2/reports/
+systematic_k2/ledger/
+00_fix/每日观察/
+/logs/
 
 # 系统与编辑器
 .DS_Store

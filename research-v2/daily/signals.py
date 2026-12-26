@@ -21,7 +21,7 @@ HDR = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
 # ---------------- data layer ----------------
 
 def qfq_df(raw, factor, min_bars=200):
-    if not raw or len(raw) < min_bars:
+    if raw is None or len(raw) < min_bars:
         return None
     df = pd.DataFrame(raw)
     df["date"] = pd.to_datetime(df["day"])

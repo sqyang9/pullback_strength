@@ -10,44 +10,17 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
+import local_data as LD
 BASE=os.path.dirname(os.path.abspath(__file__))
-for f in ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"]:
-    if os.path.exists(f): font_manager.fontManager.addfont(f)
-plt.rcParams["font.family"]=font_manager.FontProperties(fname="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").get_name()
-plt.rcParams["axes.unicode_minus"]=False
-
-x=pd.read_csv(os.path.join(BASE,"platform_forming_5pct_candidate_trades.csv"),parse_dates=["date"])
-m=pd.read_csv(os.path.join(BASE,"daily/2026-12-24/market.csv"),parse_dates=["date"]).sort_values("date")
-m["mkt_ret20_pre"]=m.idx/m.idx.shift(20)-1
-x=x.merge(m[["date","mkt_ret20_pre"]],on="date",how="left")
-def tier(r):
-    if r.breadth60>0.9 or (r.breadth60>0.8 and r.mkt_ret20_pre>0.10): return "S"
-    if r.breadth60>0.8: return "A"
-    if r.breadth60<=0.6 and r.mkt_ret20_pre>0.05: return "B"
-    return "C"
-x["env"]=x.apply(tier,axis=1)
-need={s:g[["d"]].values.ravel().tolist() for s,g in x.groupby("sym")}
+LD.setup_cjk_font()
 
 def ema(a,n): return pd.Series(a).ewm(span=n,adjust=False).mean().values
 def sma(a,n): return pd.Series(a).rolling(n).mean().values
 
 def work(item):
     sym,ds=item
-    path=os.path.join(BASE,"data",sym+".pkl")
-    try:
-        with open(path,"rb") as fh: obj=pickle.load(fh)
-        raw,fac=obj["kline"],obj["factor"]
-    except Exception: return []
-    df=pd.DataFrame(raw); df["date"]=pd.to_datetime(df["day"])
-    for c in ["open","high","low","close","volume"]: df[c]=df[c].astype(float)
-    df=df.sort_values("date").drop_duplicates("date").reset_index(drop=True)
-    facs=sorted([(pd.Timestamp(z["d"]),float(z["f"])) for z in fac])
-    if facs:
-        fd=np.array([z[0].value for z in facs]); fv=np.array([z[1] for z in facs])
-        idx=np.searchsorted(fd,df["date"].values.astype("datetime64[ns]").astype(np.int64),side="right")-1
-        f=np.where(idx>=0,fv[np.maximum(idx,0)],fv[0])
-        for c in ["open","high","low","close"]: df[c]=df[c].values/f
-    df=df[(df.close>0)&(df.volume>0)].reset_index(drop=True)
+    df=LD.load_qfq_df(sym,min_bars=200)
+    if df is None: return []
     c=df.close.values; h=df.high.values; l=df.low.values; v=df.volume.values; n=len(c)
     # MACD
     dif=ema(c,12)-ema(c,26); dea=ema(dif,9); hist=2*(dif-dea)
@@ -105,7 +78,18 @@ def work(item):
     return rows
 
 if __name__=="__main__":
-    with Pool(4) as pool:
+    x=pd.read_csv(os.path.join(BASE,"platform_forming_5pct_candidate_trades.csv"),parse_dates=["date"])
+    m=pd.read_csv(LD.latest_market_csv(),parse_dates=["date"]).sort_values("date")
+    m["mkt_ret20_pre"]=m.idx/m.idx.shift(20)-1
+    x=x.merge(m[["date","mkt_ret20_pre"]],on="date",how="left")
+    def tier(r):
+        if r.breadth60>0.9 or (r.breadth60>0.8 and r.mkt_ret20_pre>0.10): return "S"
+        if r.breadth60>0.8: return "A"
+        if r.breadth60<=0.6 and r.mkt_ret20_pre>0.05: return "B"
+        return "C"
+    x["env"]=x.apply(tier,axis=1)
+    need={s:g[["d"]].values.ravel().tolist() for s,g in x.groupby("sym")}
+    with Pool(8) as pool:
         out=[]
         for i,rows in enumerate(pool.imap_unordered(work,list(need.items()),chunksize=20)):
             out+=rows

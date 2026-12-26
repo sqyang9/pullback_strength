@@ -14,18 +14,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 
+import local_data as LD
+
 BASE = os.path.dirname(os.path.abspath(__file__))
-for f in ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-          "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"]:
-    if os.path.exists(f):
-        font_manager.fontManager.addfont(f)
-plt.rcParams["font.family"] = font_manager.FontProperties(
-    fname="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").get_name()
-plt.rcParams["axes.unicode_minus"] = False
+LD.setup_cjk_font()
 
 x = pd.read_csv(os.path.join(BASE, "platform_forming_5pct_candidate_trades.csv"),
                 parse_dates=["date"])
-m = pd.read_csv(os.path.join(BASE, "daily/2026-12-24/market.csv"),
+m = pd.read_csv(LD.latest_market_csv(),
                 parse_dates=["date"]).sort_values("date")
 for k in (5, 20, 60):
     m[f"mkt_ret{k}_pre"] = m.idx / m.idx.shift(k) - 1
@@ -233,7 +229,7 @@ R20 {base_all['r20_mean']:+.2f}（胜率{base_all['r20_win']:.1%}）；2017后�
 2. **个股清单分（0-5，排序用）**：ret20≥15%、量比0.95-2.0、min_width≥2%、amt20≤1.15亿、ret60≤10% 各1分。
    只在 S尾风里单调性清楚；C级里高分也只是把负期望拉回约零，救不了环境。
 3. **降级标记**：量比>2 且环境非 S、min_width<1% 贴线、RS20>15pp（独强无尾风）、amt20>2.38亿大成交额。
-4. 当前（2026-12-24）breadth60={cur.breadth60:.2f}、市场前20日 {cur.mkt_ret20_pre:+.1%}：
+4. 当前（{cur.date.date()}）breadth60={cur.breadth60:.2f}、市场前20日 {cur.mkt_ret20_pre:+.1%}：
    属低 breadth 但指数反弹的背离组合，历史同格（breadth≤0.3 且市场前20日5-10%）样本极小，
    不能据此升级；仍按 C级观察、只挑极少数，名单照出、影子记账。
 
@@ -276,7 +272,7 @@ md += """## 怎么读、丑话
 
 文件：`platform_indicators.py`（本脚本）、`platform_indicators_stats.csv`（全分层）、
 `platform_indicators.png`（12面板图）；数据源 `platform_forming_5pct_candidate_trades.csv` +
-`daily/2026-12-24/market.csv`。
+`{LD.latest_market_csv()}`。
 """
 with open(os.path.join(BASE, "platform_indicators.md"), "w") as f:
     f.write(md)

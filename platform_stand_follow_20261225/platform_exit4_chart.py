@@ -5,28 +5,19 @@ import matplotlib; matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 from matplotlib.lines import Line2D
+import local_data as LD
 BASE=os.path.dirname(os.path.abspath(__file__))
-for f in ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc']:
-    if os.path.exists(f): font_manager.fontManager.addfont(f)
-plt.rcParams['font.family']='Noto Sans CJK JP'; plt.rcParams['axes.unicode_minus']=False
+LD.setup_cjk_font()
 FEE=0.003; SEED=2026122503
 stats=pd.read_csv(os.path.join(BASE,'platform_exit4_stats.csv')).set_index('label')
-# --- random cases via sina (same pool rule as narrow_cases) ---
-HDR={"Referer":"https://finance.sina.com.cn","User-Agent":"Mozilla/5.0"}
 def fetch(sym):
-    req=urllib.request.Request("https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
-        f"CN_MarketData.getKLineData?symbol={sym}&scale=240&ma=no&datalen=10000",headers=HDR)
-    kl=json.loads(urllib.request.urlopen(req,timeout=30).read().decode('utf-8','ignore'))
-    df=pd.DataFrame(kl); df['date']=pd.to_datetime(df['day'])
-    for c in ['open','high','low','close','volume']: df[c]=df[c].astype(float)
-    df=df.sort_values('date').drop_duplicates('date').reset_index(drop=True)
-    return df[(df.close>0)&(df.volume>0)].reset_index(drop=True)
+    df=LD.load_raw_df(sym,min_bars=1)
+    if df is None: raise FileNotFoundError(f"local kdata missing: {sym}")
+    return df
 q=pd.read_csv(os.path.join(BASE,'platform_forming_5pct_candidate_trades.csv'),parse_dates=['date','entry_date','t0_date'])
 pool=q[(q.closes_below_before==0)&(~q.already_conf.astype(bool))&(q.entry_width.between(0.02,0.09))&
        (~q.entry_limitup.astype(bool))&(q.d>=100)&q.mfe20.notna()&q.fwd20.notna()].copy()
-names={}
-try: names={r['symbol']:r['name'] for r in json.load(open(os.path.join(BASE,'data/_list.json')))}
-except Exception: pass
+names=LD.load_names()
 rng=np.random.default_rng(SEED); order=rng.permutation(len(pool))
 picked,seen,skipped=[],set(),[]
 for i in order:

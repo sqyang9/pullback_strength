@@ -5,7 +5,7 @@ import os, sys, glob
 import numpy as np, pandas as pd
 from multiprocessing import Pool
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "daily"))
-import signals as S
+import local_data as LD
 BASE=os.path.dirname(os.path.abspath(__file__))
 PANEL=None
 def init(panel_by_sym):
@@ -82,9 +82,7 @@ def outcomes_for(df, rows):
 def work(sym):
     rows=PANEL.get(sym)
     if not rows: return []
-    raw,fac=S.load_raw(os.path.join(BASE,"data",sym+".pkl"))
-    if raw is None: return []
-    df=S.qfq_df(raw,fac,200)
+    df=LD.load_qfq_df(sym,min_bars=200)
     if df is None: return []
     return outcomes_for(df,rows)
 
@@ -96,7 +94,7 @@ def main():
     for sym,g in sub.groupby("sym"):
         by[sym]=g[["sym","t0","d","pivot"]].to_dict("records")
     all_out=[]
-    with Pool(4,initializer=init,initargs=(by,)) as pool:
+    with Pool(8,initializer=init,initargs=(by,)) as pool:
         for i,out in enumerate(pool.imap_unordered(work,list(by.keys()),chunksize=20)):
             all_out+=out
             if i%1000==0: print(i,len(all_out),flush=True)

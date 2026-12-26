@@ -5,13 +5,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import PercentFormatter
-import matplotlib.font_manager as fm
-for _f in ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-           "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"]:
-    fm.fontManager.addfont(_f)
-plt.rcParams["font.family"] = fm.FontProperties(
-    fname="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").get_name()
-plt.rcParams["axes.unicode_minus"] = False
+import local_data as LD
+LD.setup_cjk_font()
 BASE = os.path.dirname(os.path.abspath(__file__))
 z = np.load(os.path.join(BASE, "platform_forward20_paths.npz"))
 P, H, RP, RH = z["P"], z["H"], z["RP"], z["RH"]

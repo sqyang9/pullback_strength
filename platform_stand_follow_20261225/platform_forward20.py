@@ -9,21 +9,16 @@ import os, sys, json
 import numpy as np, pandas as pd
 from multiprocessing import Pool
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "daily"))
-import signals as S
+import local_data as LD
 BASE = os.path.dirname(os.path.abspath(__file__))
 
-cand = pd.read_csv(os.path.join(BASE, "platform_forming_5pct_candidate_trades.csv"),
-                   parse_dates=["date", "entry_date"], low_memory=False)
-cand["entry_year"] = cand.entry_date.dt.year
-BY = {}
-for s, g in cand.groupby("sym"):
-    BY[s] = g[["d", "entry_date", "entry_year", "breadth60", "mfe20", "fwd20"]].to_dict("records")
+BY = None
+def init(by):
+    global BY
+    BY = by
 
 def work(sym):
-    raw, fac = S.load_raw(os.path.join(BASE, "data", sym + ".pkl"))
-    if raw is None:
-        return []
-    df = S.qfq_df(raw, fac, 200)
+    df = LD.load_qfq_df(sym, min_bars=200)
     if df is None:
         return []
     o, h, l, c = (df[k].values.astype(float) for k in ["open", "high", "low", "close"])
@@ -52,9 +47,15 @@ def work(sym):
     return out
 
 if __name__ == "__main__":
-    print("cand", len(cand), "syms", len(BY), flush=True)
-    with Pool(4) as pool:
-        res = [x for out in pool.imap_unordered(work, list(BY), chunksize=20) for x in out]
+    cand = pd.read_csv(os.path.join(BASE, "platform_forming_5pct_candidate_trades.csv"),
+                       parse_dates=["date", "entry_date"], low_memory=False)
+    cand["entry_year"] = cand.entry_date.dt.year
+    by = {}
+    for s, g in cand.groupby("sym"):
+        by[s] = g[["d", "entry_date", "entry_year", "breadth60", "mfe20", "fwd20"]].to_dict("records")
+    print("cand", len(cand), "syms", len(by), flush=True)
+    with Pool(8, initializer=init, initargs=(by,)) as pool:
+        res = [x for out in pool.imap_unordered(work, list(by), chunksize=20) for x in out]
     P = np.array([r["P"] for r in res]); H = np.array([r["H"] for r in res])
     L = np.array([r["L"] for r in res])
     RP = np.array([r["RP"] for r in res]); RH = np.array([r["RH"] for r in res])

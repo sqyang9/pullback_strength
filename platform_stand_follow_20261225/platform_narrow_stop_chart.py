@@ -4,13 +4,8 @@ import numpy as np, pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import matplotlib.font_manager as fm
-for _f in ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-           "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"]:
-    fm.fontManager.addfont(_f)
-plt.rcParams["font.family"] = fm.FontProperties(
-    fname="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").get_name()
-plt.rcParams["axes.unicode_minus"] = False
+import local_data as LD
+LD.setup_cjk_font()
 BASE = os.path.dirname(os.path.abspath(__file__))
 df = pd.read_csv(os.path.join(BASE, "platform_narrow_stop_stats.csv"))
 def g(lab): return df[df.label == lab]

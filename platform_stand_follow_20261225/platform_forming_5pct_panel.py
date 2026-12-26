@@ -5,14 +5,12 @@ import os, sys, glob
 import numpy as np, pandas as pd
 from multiprocessing import Pool
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "daily"))
+import local_data as LD
 import signals as S
 BASE = os.path.dirname(os.path.abspath(__file__))
 
-def work(path):
-    sym = os.path.basename(path)[:-4]
-    raw, fac = S.load_raw(path)
-    if raw is None: return []
-    df = S.qfq_df(raw, fac, 200)
+def work(sym):
+    df = LD.load_qfq_df(sym, min_bars=200)
     if df is None: return []
     o,h,l,c,v = (df[k].values.astype(float) for k in ["open","high","low","close","volume"])
     dates = df.date.values; n=len(df)
@@ -84,16 +82,16 @@ def work(path):
     return rows
 
 def main():
-    paths=[p for p in sorted(glob.glob(os.path.join(BASE,"data","*.pkl"))) if not p.endswith("_list.pkl")]
-    print("stocks",len(paths),flush=True)
+    syms=LD.list_symbols()
+    print("stocks",len(syms),flush=True)
     all_rows=[]
-    with Pool(4) as pool:
-        for i,rows in enumerate(pool.imap_unordered(work,paths,chunksize=20)):
+    with Pool(8) as pool:
+        for i,rows in enumerate(pool.imap_unordered(work,syms,chunksize=20)):
             all_rows+=rows
             if i%1000==0: print(i,len(all_rows),flush=True)
     df=pd.DataFrame(all_rows).sort_values(["date","sym","t0","d"])
     # market state (equal-weight internal index, as existing daily caliber)
-    mkt=pd.read_csv(os.path.join(BASE,"daily/2026-12-24/market.csv"),parse_dates=["date"])
+    mkt=pd.read_csv(LD.latest_market_csv(),parse_dates=["date"])
     mkt["mkt_state"]=np.where(mkt.dd250<-0.20,"bear_deep",
                        np.where((mkt.idx>mkt.ma60)&(mkt.dd250>-0.10)&(mkt.breadth60>0.5),"strong","range"))
     df=df.merge(mkt[["date","dd250","breadth60","adv","mkt_state"]],on="date",how="left")

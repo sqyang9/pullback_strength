@@ -14,24 +14,13 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
-font_manager.fontManager.addfont("/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc")
-plt.rcParams["font.family"] = ["Noto Serif CJK JP", "DejaVu Sans"]
-plt.rcParams["axes.unicode_minus"] = False
+import local_data as LD
 BASE = os.path.dirname(os.path.abspath(__file__))
-HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://finance.sina.com.cn"}
+LD.setup_cjk_font()
 
 def fetch_1h(sym):
     cache = os.path.join(BASE, f"platform_1h_{sym}.csv")
-    if os.path.exists(cache):
-        return pd.read_csv(cache, parse_dates=["day"])
-    url = (f"https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
-           f"CN_MarketData.getKLineData?symbol={sym}&scale=60&ma=no&datalen=1023")
-    req = urllib.request.Request(url, headers=HDR)
-    data = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore"))
-    df = pd.DataFrame(data)
-    df["day"] = pd.to_datetime(df["day"])
-    for c in ["open","high","low","close","volume"]:
-        df[c] = df[c].astype(float)
+    df = LD.load_1h_df(sym)
     df.to_csv(cache, index=False)
     return df
 

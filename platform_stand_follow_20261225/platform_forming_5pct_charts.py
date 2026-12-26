@@ -6,12 +6,9 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'daily'))
-import signals as S
+import local_data as LD
 BASE=os.path.dirname(os.path.abspath(__file__))
-for f in ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc']:
-    font_manager.fontManager.addfont(f)
-plt.rcParams['font.family']='Noto Sans CJK JP'
-plt.rcParams['axes.unicode_minus']=False
+LD.setup_cjk_font()
 
 q=pd.read_csv(os.path.join(BASE,'platform_forming_5pct_candidate_trades.csv'),parse_dates=['date','entry_date','t0_date'])
 # stats chart from precomputed exploration (candidate age5-9 spacing20)
@@ -43,10 +40,7 @@ fig.tight_layout(rect=[0,0,1,.96]);fig.savefig(os.path.join(BASE,'platform_formi
 plt.close(fig)
 
 # K-line cases: 2017+, deterministic quantile picks wins/losses
-names={}
-try:
-    rows=json.load(open(os.path.join(BASE,'data/_list.json')));names={r['symbol']:r['name'] for r in rows}
-except Exception: pass
+names=LD.load_names()
 qq=q[q.year>=2017].copy()
 wins=qq[qq.r_b20_net.between(1,8)].sort_values('r_b20_net')
 loss=qq[qq.r_b20_net<-0.9].sort_values('date')
@@ -58,8 +52,7 @@ def spread(df,k=6):
 cases=pd.concat([spread(wins),spread(loss)]).reset_index(drop=True)
 fig,axes=plt.subplots(3,4,figsize=(18,12))
 for ax,(_,r) in zip(axes.flat,cases.iterrows()):
-    raw,fac=S.load_raw(os.path.join(BASE,'data',r.sym+'.pkl'))
-    df=S.qfq_df(raw,fac,200)
+    df=LD.load_qfq_df(r.sym,min_bars=200)
     d=int(r.d); lo=max(0,d-35); hi=min(len(df),d+31)
     sub=df.iloc[lo:hi].reset_index(drop=True)
     for i,row in sub.iterrows():

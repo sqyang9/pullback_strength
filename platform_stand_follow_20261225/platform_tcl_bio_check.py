@@ -9,16 +9,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
-for f in ["/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc"]:
-    if os.path.exists(f):
-        font_manager.fontManager.addfont(f)
-plt.rcParams["font.family"] = ["Noto Serif CJK JP", "DejaVu Sans"]
-plt.rcParams["axes.unicode_minus"] = False
+import local_data as LD
 BASE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(BASE, "daily"))
-import signals as S
+LD.setup_cjk_font()
 
-mkt = pd.read_csv(os.path.join(BASE, "daily/2026-12-24/market.csv"), parse_dates=["date"])
+mkt = pd.read_csv(LD.latest_market_csv(), parse_dates=["date"])
 mkt["mkt_ret20"] = mkt.idx / mkt.idx.shift(20) - 1
 mkt = mkt.set_index("date")
 
@@ -29,8 +24,9 @@ def env_grade(breadth, mret20):
     return "C"
 
 def analyze(sym, name, t0_date):
-    raw, fac = S.load_raw(os.path.join(BASE, "data", sym + ".pkl"))
-    df = S.qfq_df(raw, fac, 200).reset_index(drop=True)
+    df = LD.load_qfq_df(sym, min_bars=200)
+    if df is None:
+        raise FileNotFoundError(f"local qfq missing: {sym}")
     o,h,l,c,v = (df[k].values.astype(float) for k in ["open","high","low","close","volume"])
     dates = df.date.values
     t0 = int(np.where(dates == np.datetime64(t0_date))[0][0])
