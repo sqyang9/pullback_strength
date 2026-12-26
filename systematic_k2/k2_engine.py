@@ -1,33 +1,13 @@
 #!/usr/bin/env python3
-"""口径二（全定量双引擎）核心模块 — 冻结规则、零未来函数、可审计账本。
+"""口径二（全定量双引擎）核心模块 — 冻结规则、零未来函数、可审计账本与自动验收门。
 
 设计原则（不改任何口径一冻结信号定义 signals.py，不改 v1.0 冻结主规则）：
-  Engine 1 · ETF 核心仓（默认 50% 资金，可选 100% 纯 ETF 模式）：
-    - 标的：510500（中证500ETF，50%）+ 512100（中证1000ETF，50%）；闲置现金配 511880 货币ETF/逆回购。
-    - 主信号（v1.0 Core-Smooth · 冻结不改参）：
-        在全市场站上 MA60 占比 breadth60 上，分别对 MA5 / MA10 / MA20 计算迟滞扩张状态：
-        * 若 breadth60 > 0.80 -> 状态=1（强尾风）
-        * 若当前状态=0 且 breadth60 > MA_k + 0.01 -> 切换为 1
-        * 若当前状态=1 且 已持有>=2日 且 breadth60 < MA_k - 0.01 -> 切换为 0
-        取三周期等权均值 W_core ∈ {0%, 33.3%, 66.7%, 100%}。
-    - 影子对照 ①（Shadow-Deadband，调仓死区 |Δw| ≥ 50%）：
-        跳过单档 33.3% 琐碎抖动，仅在 |w_core - w_cur| >= 0.50 时调仓；不改 v1.0 主仓，仅并行记账对照。
-    - 影子对照 ②（Shadow-NonC，低仓狙击版）：
-        breadth60 > 0.80 OR (breadth60 <= 0.60 且 全A等权20日涨幅 > 5%) -> 100%，否则 0%。
-    - 执行：T 日收盘计算信号 -> T+1 开盘按实际开盘价重算 100 股整手调仓。
-
-  Engine 2 · 三形态个股卫星仓（默认 50% 资金，复用冻结 scan_result.json）：
-    - 信号源：直接读取当日 research-v2/local_runs/<cut>_*/scan_result.json 的冻结三形态新确认信号。
-    - 风控层：同时持仓上限 cap=5，持仓同行业限 1 只（强制以 01_data/stock_sector.parquet 校验纠偏）。
-    - 自动退出巡检：每日按本地 kdata + QFQ 刷新在途持仓最高收盘价，计算冻结保护线
-      protect = max(stop_price, 0.85 * highest_close) 与持仓交易日数（满 60 日到期），自动生成明日退出清单。
-    - 定仓：单笔计划风险 = 卫星仓净值 × 1%，股数 = floor(计划风险 / (开盘价 - 止损价) / 100) × 100。
-
-  审计防漏跑：
-    - settle_paper_nav 基于真实 ETF 交易日序列逐日结算；一旦发现漏跑交易日（gap_days > 0），
-      显式写入 gap_days / gap_alert 告警，并按漏跑前持仓权重逐日补结中间行情，绝不静默吞掉中间涨跌幅。
-
-本模块为纯函数 + 显式路径 I/O，不触碰任何口径一文件。
+  - 统一现金口径：全系统（历史复现、每日执行单、前瞻纸面净值）均严格按 0% 闲置现金收益核算，
+    杜绝现金双口径美化收益。
+  - 零静默降级：QFQ 因子加载失败、行业表缺失、ETF 行情过期、未复权拆分异常(>22%跳空)
+    均显式返回告警或阻断写入，严禁静默吞异常。
+  - 自动验收门：evaluate_acceptance_gate() 自动按前瞻账本判定 ACCUMULATING / PASS /
+    FAIL_DEMOTE_TO_SHADOW（满 12 个月或 20 次档位切换后须跑赢等权 510500+512100 且回撤更小）。
 """
 from __future__ import annotations
 
@@ -39,6 +19,7 @@ import os
 import re
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
@@ -46,7 +27,10 @@ import numpy as np
 import pandas as pd
 
 ENGINE_VERSION = "k2_v1.0_frozen_20261226"
+FREEZE_DATE = "2026-12-26"
+CHECKPOINT_DATE = "2027-02-22"
 DEADBAND_THRESHOLD = 0.50
+ETF_SPLIT_ANOMALY_LIM = 0.22  # 10%涨跌幅ETF单日隔夜跳空超22%视为未复权拆分/数据异常
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -148,12 +132,7 @@ def apply_deadband_series(w: np.ndarray, threshold: float = DEADBAND_THRESHOLD) 
 
 
 def compute_macro_signals(mkt_df: pd.DataFrame) -> pd.DataFrame:
-    """Compute strictly causal daily macro ETF signals on market.csv DataFrame.
-
-    Required columns: date, breadth60, idx.
-    Returns DataFrame with:
-      b_ma5, b_ma10, b_ma20, r20, s5, s10, s20, w_core, w_core_db, w_nonc, env_tier
-    """
+    """Compute strictly causal daily macro ETF signals on market.csv DataFrame."""
     df = mkt_df.copy()
     df["date"] = pd.to_datetime(df["date"]).dt.normalize()
     df = df.sort_values("date").drop_duplicates("date", keep="last").reset_index(drop=True)
@@ -210,7 +189,6 @@ def load_etf_history_up_to(mkt_code: str, code: str, cut: str,
 
 
 def load_etf_bar_on_or_before(mkt_code: str, code: str, cut: str, kdata_day: Path = KDATA_DAY) -> dict[str, Any] | None:
-    """Read latest ETF OHLC on or before cut date (with previous trading day close)."""
     df = load_etf_history_up_to(mkt_code, code, cut, kdata_day=kdata_day, tail_days=5)
     if df is None or df.empty:
         return None
@@ -239,8 +217,9 @@ def load_stock_sector_map(data01_dir: Path = DATA01_DIR) -> dict[str, tuple[str,
 
 def compute_etf_orders(etf_sleeve_capital: float, target_w: float,
                        etf_prices: dict[str, float],
-                       prev_w: float | None = None) -> list[dict[str, Any]]:
-    """Compute exact 100-share lot targets and estimated delta vs previous executed weight."""
+                       prev_w: float | None = None,
+                       held_shares: dict[str, int] | None = None) -> list[dict[str, Any]]:
+    """Compute target notional amounts (PRIMARY directive) and live/ref-price 100-share lots."""
     orders = []
     for mkt_c, code, name, sub_w in ETF_CORE_LIST:
         sym = f"{mkt_c.lower()}{code}"
@@ -255,10 +234,20 @@ def compute_etf_orders(etf_sleeve_capital: float, target_w: float,
             actual_amt = 0.0
 
         prev_alloc_w = (prev_w * sub_w) if prev_w is not None else None
-        if prev_alloc_w is not None and np.isfinite(px) and px > 0:
+        if held_shares is not None and sym in held_shares:
+            prev_lots = int(held_shares[sym])
+            delta_lots = lots - prev_lots
+            delta_w_pct = round((alloc_w - prev_alloc_w) * 100.0, 2) if prev_alloc_w is not None else None
+        elif prev_alloc_w is not None and np.isfinite(px) and px > 0:
             prev_lots = int(math.floor((etf_sleeve_capital * prev_alloc_w / px) / 100.0) * 100)
             delta_lots = lots - prev_lots
             delta_w_pct = round((alloc_w - prev_alloc_w) * 100.0, 2)
+        else:
+            prev_lots = None
+            delta_lots = None
+            delta_w_pct = None
+
+        if delta_lots is not None:
             if delta_lots > 0:
                 rebal_action = "建仓" if prev_lots == 0 else "加仓"
             elif delta_lots < 0:
@@ -266,9 +255,6 @@ def compute_etf_orders(etf_sleeve_capital: float, target_w: float,
             else:
                 rebal_action = "维持不动"
         else:
-            prev_lots = None
-            delta_lots = None
-            delta_w_pct = None
             rebal_action = "目标仓位" if lots > 0 else "空仓观望"
 
         orders.append(dict(
@@ -285,6 +271,34 @@ def compute_etf_orders(etf_sleeve_capital: float, target_w: float,
             est_amt=round(actual_amt, 2),
         ))
     return orders
+
+
+def compute_stock_open_lots(stock_sleeve_capital: float, sym: str, open_price: float,
+                            stop_price: float, risk_pct: float = 0.01) -> dict[str, Any]:
+    """Compute exact executable shares at 09:25 ACTUAL open price (blocks if open <= stop)."""
+    sym = normalize_sym(sym)
+    if not (np.isfinite(open_price) and open_price > 0 and np.isfinite(stop_price) and stop_price > 0):
+        return dict(action="待核验", reason="开盘价或止损价无效", shares=0, est_amt=0.0, width_pct=None)
+    if open_price <= stop_price:
+        return dict(action="放弃", reason=f"开盘价 {open_price:.2f} ≤ 止损位 {stop_price:.2f}", shares=0, est_amt=0.0, width_pct=0.0)
+    width = (open_price - stop_price) / open_price
+    risk_amt = stock_sleeve_capital * risk_pct
+    raw_sh = risk_amt / (open_price - stop_price)
+    step = 200 if sym[2:].startswith("688") else 100
+    shares = int(math.floor(raw_sh / 100.0) * 100)
+    if sym[2:].startswith("688") and 0 < shares < 200:
+        shares = 0
+    max_notional = stock_sleeve_capital * 0.35
+    if shares * open_price > max_notional:
+        shares = int(math.floor((max_notional / open_price) / 100.0) * 100)
+        if sym[2:].startswith("688") and shares < 200:
+            shares = 0
+    if shares < step:
+        return dict(action="跳过", reason="不足最小交易手数", shares=0, est_amt=0.0, width_pct=round(width * 100.0, 2))
+    return dict(
+        action="可开仓", reason="按开盘实价1%风险定仓",
+        shares=shares, est_amt=round(shares * open_price, 2), width_pct=round(width * 100.0, 2),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -325,7 +339,6 @@ def validate_and_enrich_positions(open_positions: list[dict[str, Any]],
             if sector_map:
                 warnings.append(f"持仓 {sym}({name}) 未在 stock_sector.parquet 中找到行业映射，请人工核查行业去重")
 
-        # Validate required numeric/date fields
         bd = str(p.get("buy_date", "")).strip()[:10]
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", bd):
             warnings.append(f"持仓 {sym}({name}) buy_date='{bd}' 格式无效，无法精确计算60日到期与最高收盘价")
@@ -342,21 +355,24 @@ def validate_and_enrich_positions(open_positions: list[dict[str, Any]],
 
 
 def _load_stock_bars_with_qfq(sym: str, cut: str, kdata_day: Path = KDATA_DAY,
-                              qfq_dir: Path = QFQ_DIR) -> tuple[pd.DataFrame | None, dict[str, float]]:
-    """Load stock daily OHLC up to `cut` with optional cached Sina QFQ factors (returns df, factor_map)."""
+                              qfq_dir: Path = QFQ_DIR) -> tuple[pd.DataFrame | None, dict[str, float], str]:
+    """Load stock daily OHLC up to `cut` with cached Sina QFQ factors.
+    Returns (df, factor_map, qfq_warning) — NEVER silently swallows QFQ failures!
+    """
     if not re.fullmatch(r"(sh|sz)\d{6}", sym):
-        return None, {}
+        return None, {}, f"无效股票代码:{sym}"
     fp = kdata_day / sym[:2].upper() / f"{sym[2:]}.parquet"
     if not fp.is_file():
-        return None, {}
+        return None, {}, f"缺失本地日线:{fp.name}"
     raw = pd.read_parquet(fp, columns=["datetime", "open", "high", "low", "close", "volume"])
     raw = raw.rename(columns={"datetime": "day"})
     raw["day"] = pd.to_datetime(raw["day"]).dt.normalize()
     raw = raw[(raw["day"] <= pd.Timestamp(cut)) & (raw["volume"] > 0)].sort_values("day").drop_duplicates("day").reset_index(drop=True)
     if raw.empty:
-        return None, {}
+        return None, {}, f"截止 {cut} 无有效K线"
 
     fmap: dict[str, float] = {}
+    qfq_warning = ""
     qfq_p = qfq_dir / f"{sym}.json"
     if qfq_p.is_file():
         try:
@@ -371,17 +387,21 @@ def _load_stock_bars_with_qfq(sym: str, cut: str, kdata_day: Path = KDATA_DAY,
                     if np.isfinite(scale) and scale > 0:
                         for c in ("open", "high", "low", "close"):
                             qdf[c] = qdf[c] * scale
-                    # Record effective qfq/raw price ratio per date for buy-date ex-div detection
                     merged_ratio = qdf["close"].values / raw["close"].values
                     fmap = {str(d.date()): float(r) for d, r in zip(qdf["date"], merged_ratio) if np.isfinite(r) and r > 0}
                     qdf["prev_close"] = qdf["close"].shift(1).fillna(qdf["open"])
-                    return qdf[["date", "open", "high", "low", "close", "prev_close"]].reset_index(drop=True), fmap
-        except Exception:
-            pass
+                    return qdf[["date", "open", "high", "low", "close", "prev_close"]].reset_index(drop=True), fmap, ""
+                qfq_warning = "QFQ计算返回空，已退回不复权行情(请核对除权)"
+            else:
+                qfq_warning = "QFQ缓存rows为空，已退回不复权行情"
+        except Exception as exc:
+            qfq_warning = f"QFQ加载异常({type(exc).__name__}:{str(exc)[:60]})，已退回不复权行情"
+    else:
+        qfq_warning = "未找到QFQ因子缓存，使用不复权行情(如有除权请人工核对)"
 
     df = raw.rename(columns={"day": "date"})
     df["prev_close"] = df["close"].shift(1).fillna(df["open"])
-    return df[["date", "open", "high", "low", "close", "prev_close"]].reset_index(drop=True), fmap
+    return df[["date", "open", "high", "low", "close", "prev_close"]].reset_index(drop=True), fmap, qfq_warning
 
 
 def evaluate_open_stock_exits(
@@ -389,16 +409,9 @@ def evaluate_open_stock_exits(
     cut: str,
     kdata_day: Path = KDATA_DAY,
     qfq_dir: Path = QFQ_DIR,
-    price_loader: Callable[[str, str], tuple[pd.DataFrame | None, dict[str, float]]] | None = None,
+    price_loader: Callable[[str, str], tuple[Any, ...]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Automatically evaluate frozen exit rules for every open satellite stock position on `cut`.
-
-    Frozen exit rules (T+1 open execution):
-      1. protect_line = max(stop_price, 0.85 * highest_close_since_buy)
-         - If low <= protect_line or close <= protect_line -> 明日开盘卖出
-      2. holding_days >= 60 trading days -> 明日开盘卖出 (满60日到期)
-      3. Otherwise -> 继续持有 (with optional shadow 20d MFE<5% notice for trough)
-    """
+    """Automatically evaluate frozen exit rules for every open satellite stock position on `cut`."""
     loader = price_loader if price_loader is not None else (lambda s, c: _load_stock_bars_with_qfq(s, c, kdata_day, qfq_dir))
     results: list[dict[str, Any]] = []
 
@@ -432,11 +445,17 @@ def evaluate_open_stock_exits(
                 stop_price=stop_px if np.isfinite(stop_px) else None,
                 highest_close=None, protect_line=None, cur_close=None, cur_low=None,
                 pnl_pct=None, exit_action="待核验", exit_reason="持仓台账缺少有效买入日/买入价/止损价",
-                exdiv_adjusted=False,
+                exdiv_adjusted=False, qfq_warning="",
             ))
             continue
 
-        bars, fmap = loader(sym, cut)
+        loaded = loader(sym, cut)
+        if len(loaded) == 3:
+            bars, fmap, qfq_warn = loaded
+        else:
+            bars, fmap = loaded
+            qfq_warn = ""
+
         if bars is None or bars.empty:
             results.append(dict(
                 sym=sym, name=name, form=form, sector=sec_code, sector_name=sec_name,
@@ -444,8 +463,8 @@ def evaluate_open_stock_exits(
                 entry_price=round(entry_px, 3), stop_price=round(stop_px, 3),
                 highest_close=round(rec_hc, 3) if np.isfinite(rec_hc) else None,
                 protect_line=None, cur_close=None, cur_low=None, pnl_pct=None,
-                exit_action="待核验", exit_reason="未读取到本地K线数据，请检查kdata行情",
-                exdiv_adjusted=False,
+                exit_action="待核验", exit_reason=qfq_warn or "未读取到本地K线数据，请检查kdata行情",
+                exdiv_adjusted=False, qfq_warning=qfq_warn,
             ))
             continue
 
@@ -460,11 +479,10 @@ def evaluate_open_stock_exits(
                 highest_close=round(rec_hc, 3) if np.isfinite(rec_hc) else None,
                 protect_line=round(stop_px, 3), cur_close=None, cur_low=None, pnl_pct=None,
                 exit_action="待核验", exit_reason=f"买入日 {buy_date} 晚于最新行情日 {str(bdf['date'].iloc[-1].date())}",
-                exdiv_adjusted=False,
+                exdiv_adjusted=False, qfq_warning=qfq_warn,
             ))
             continue
 
-        # Detect ex-dividend between buy_date and cut (fmap maps date_str -> qfq/raw ratio anchored to cut=1.0)
         exdiv_adjusted = False
         buy_ratio = fmap.get(buy_date, 1.0)
         if buy_ratio > 0 and not np.isclose(buy_ratio, 1.0, rtol=1e-4):
@@ -489,13 +507,14 @@ def evaluate_open_stock_exits(
         prev_close = float(last["prev_close"])
         pnl_pct = (cur_close / entry_adj - 1.0) * 100.0
 
-        # Check limit-down lock risk
         lim_ratio = 0.805 if sym[2:].startswith(("300", "301", "688")) else 0.905
         is_limit_down = (prev_close > 0) and (cur_close <= prev_close * lim_ratio) and np.isclose(cur_close, cur_low, rtol=1e-4)
 
         notes = []
         if exdiv_adjusted:
             notes.append("区间含除权已前复权折算")
+        if qfq_warn:
+            notes.append(f"⚠️{qfq_warn}")
 
         if cur_low <= protect_line + 1e-6 or cur_close <= protect_line + 1e-6:
             exit_action = "明日开盘卖出"
@@ -520,7 +539,7 @@ def evaluate_open_stock_exits(
             highest_close=round(highest_close, 3), protect_line=round(protect_line, 3),
             cur_close=round(cur_close, 3), cur_low=round(cur_low, 3),
             pnl_pct=round(pnl_pct, 2), exit_action=exit_action,
-            exit_reason="；".join(notes), exdiv_adjusted=exdiv_adjusted,
+            exit_reason="；".join(notes), exdiv_adjusted=exdiv_adjusted, qfq_warning=qfq_warn,
         ))
     return results
 
@@ -531,10 +550,7 @@ def extract_stock_candidates_for_cut(scan_res: dict[str, Any], cut: str,
                                      stock_sleeve_capital: float,
                                      cap: int = 5, max_per_sector: int = 1,
                                      risk_pct: float = 0.01) -> list[dict[str, Any]]:
-    """Extract frozen three-pattern signals confirmed ON `cut`, check cap & industry-dedup, and compute lot sizes.
-
-    Uses the EXACT frozen signal definitions from scan_result.json without altering any threshold.
-    """
+    """Extract frozen three-pattern signals confirmed ON `cut`, check cap & industry-dedup, and compute ref sizing."""
     raw_items = []
     for r in scan_res.get("platform_sig", []):
         if str(r.get("date", ""))[:10] == cut:
@@ -559,7 +575,6 @@ def extract_stock_candidates_for_cut(scan_res: dict[str, Any], cut: str,
 
     raw_items.sort(key=lambda x: (x["sym"], x["form"]))
 
-    # Always enforce authoritative sector_map on open_positions even if caller passed raw dicts
     validated_pos, _ = validate_and_enrich_positions(open_positions, sector_map)
     open_syms = {p["sym"] for p in validated_pos}
     open_sec_cnt: dict[str, int] = {}
@@ -592,20 +607,11 @@ def extract_stock_candidates_for_cut(scan_res: dict[str, Any], cut: str,
         shares = 0
         est_amt = 0.0
         if action == "可开仓":
-            risk_amt = stock_sleeve_capital * risk_pct
-            raw_sh = risk_amt / (px - st)
-            step = 200 if sym[2:].startswith("688") else 100
-            shares = int(math.floor(raw_sh / 100.0) * 100)
-            if sym[2:].startswith("688") and 0 < shares < 200:
-                shares = 0
-            max_notional = stock_sleeve_capital * 0.35
-            if shares * px > max_notional:
-                shares = int(math.floor((max_notional / px) / 100.0) * 100)
-                if sym[2:].startswith("688") and shares < 200:
-                    shares = 0
-            est_amt = shares * px
-            if shares < step:
-                action, reason = "跳过", "不足最小交易手数"
+            sz = compute_stock_open_lots(stock_sleeve_capital, sym, px, st, risk_pct=risk_pct)
+            shares = sz["shares"]
+            est_amt = sz["est_amt"]
+            if sz["action"] != "可开仓":
+                action, reason = sz["action"], sz["reason"]
             else:
                 planned_new += 1
                 if sec_code != "UNKNOWN":
@@ -625,7 +631,7 @@ def extract_stock_candidates_for_cut(scan_res: dict[str, Any], cut: str,
 
 
 # ---------------------------------------------------------------------------
-# Append-Only Auditable Ledgers (Signals + Gap-Aware Forward Paper NAV)
+# Append-Only Auditable Ledgers & Automatic Acceptance Gate Verdict
 # ---------------------------------------------------------------------------
 SIGNAL_LEDGER_COLS = [
     "signal_date", "breadth60", "b_ma5", "b_ma10", "b_ma20", "r20", "env_tier",
@@ -655,7 +661,6 @@ def load_csv_rows(path: Path) -> list[dict[str, str]]:
 
 def ensure_csv_schema(path: Path, target_cols: list[str],
                       row_backfill: Callable[[dict[str, str]], dict[str, Any]] | None = None) -> bool:
-    """Losslessly upgrade an existing ledger CSV header when new shadow/audit columns are added."""
     if not path.is_file() or path.stat().st_size == 0:
         return False
     with path.open("r", encoding="utf-8-sig", newline="") as f:
@@ -680,7 +685,6 @@ def ensure_csv_schema(path: Path, target_cols: list[str],
 
 
 def append_signal_ledger(ledger_path: Path, row: dict[str, Any]) -> str:
-    """Idempotent append-only write keyed by signal_date."""
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     ensure_csv_schema(ledger_path, SIGNAL_LEDGER_COLS, lambda r: {"w_core_db": r.get("w_core_db", "")})
     existing = load_csv_rows(ledger_path)
@@ -716,19 +720,7 @@ def settle_paper_nav(signal_ledger_path: Path, nav_ledger_path: Path,
                      cut: str, etf_bars: dict[str, dict[str, Any]],
                      eng_hash: str, fee_rt: float = 0.001,
                      etf_histories: dict[str, pd.DataFrame] | None = None) -> str:
-    """Settle forward paper-trading NAV up to `cut` with strict gap detection and multi-day catch-up.
-
-    - Tracks 3 parallel tracks:
-        1) v1.0 Core-Smooth (nav_core_etf, FROZEN)
-        2) Shadow-Deadband |Δw|>=50% (nav_core_db, skips single 1/3 oscillations)
-        3) Shadow-NonC (nav_nonc_etf)
-      against 3 real ETF Buy&Hold benchmarks (510300 / 510500 / 512100).
-    - Gap protection:
-        Uses full ETF trading history `etf_histories` to find every trading day strictly in
-        (last_nav["date"], cut]. If intermediate trading days were missed (`gap_days > 0`),
-        flags `gap_days` & `gap_alert` explicitly and settles EVERY missed day sequentially
-        (holding pre-gap weights on days lacking a prior signal) — never silently drops returns!
-    """
+    """Settle forward paper-trading NAV (strictly 0% idle cash yield) with gap catch-up & split anomaly guard."""
     nav_ledger_path.parent.mkdir(parents=True, exist_ok=True)
     ensure_csv_schema(
         nav_ledger_path,
@@ -777,7 +769,6 @@ def settle_paper_nav(signal_ledger_path: Path, nav_ledger_path: Path,
     if not any(d < cut for d in sig_by_date):
         return "no_prev_signal"
 
-    # Build indexed bar maps for all 3 ETFs
     bar_maps: dict[str, dict[str, dict[str, float]]] = {}
     for sym in ("sh510500", "sh512100", "sh510300"):
         df = hists[sym]
@@ -794,6 +785,20 @@ def settle_paper_nav(signal_ledger_path: Path, nav_ledger_path: Path,
     settle_dates = [d for d in common_dates if last_date < d <= cut]
     if not settle_dates:
         return "missing_etf_bars"
+    if settle_dates[-1] < cut:
+        return f"stale_etf_bars({settle_dates[-1]})"
+
+    # Strict price & unadjusted-split sanity guard before mutating ledger
+    for d in settle_dates:
+        for sym in ("sh510500", "sh512100", "sh510300"):
+            b = bar_maps[sym][d]
+            pc, o, c = b["prev_close"], b["open"], b["close"]
+            if not (np.isfinite(pc) and np.isfinite(o) and np.isfinite(c) and pc > 0 and o > 0 and c > 0):
+                raise ValueError(f"ETF {sym} 在 {d} 价格异常(非正/NaN): prev={pc}, open={o}, close={c}")
+            if abs(o / pc - 1.0) > ETF_SPLIT_ANOMALY_LIM:
+                raise ValueError(
+                    f"ETF {sym} 在 {d} 隔夜跳空 {(o/pc-1)*100:+.1f}% 超过 {ETF_SPLIT_ANOMALY_LIM*100:.0f}%（疑似未复权拆分/除权），拒绝污染净值账本！"
+                )
 
     gap_days = max(0, len(settle_dates) - 1)
     missed_dates = settle_dates[:-1]
@@ -834,7 +839,6 @@ def settle_paper_nav(signal_ledger_path: Path, nav_ledger_path: Path,
                 row_gap_days = gap_days
                 row_alert = f"前序曾漏跑{gap_days}个交易日({missed_dates[0]}~{missed_dates[-1]})已逐日补结"
         else:
-            # No signal recorded on `cur_date`: hold prior executed weights unchanged and flag alert!
             w_core_tgt = cur_w_core
             w_db_tgt = cur_w_db
             w_nonc_tgt = cur_w_nonc
@@ -888,8 +892,112 @@ def settle_paper_nav(signal_ledger_path: Path, nav_ledger_path: Path,
     return "settled"
 
 
+def _running_maxdd(nav_series: list[float]) -> float:
+    if not nav_series:
+        return 0.0
+    arr = np.asarray(nav_series, dtype=float)
+    peak = np.maximum.accumulate(arr)
+    dd = arr / peak - 1.0
+    return float(np.min(dd))
+
+
+def evaluate_acceptance_gate(nav_rows: list[dict[str, str]],
+                             freeze_date: str = FREEZE_DATE,
+                             checkpoint_date: str = CHECKPOINT_DATE,
+                             min_months: float = 12.0,
+                             min_switches: int = 20) -> dict[str, Any]:
+    """Automatic programmatic acceptance-gate verdict (replaces prose-only promises!).
+
+    Gate rule (frozen):
+      Once elapsed >= 12 calendar months OR core_switches >= 20:
+        PASS iff (ret_core > ret_bh_eq) AND (maxdd_core > maxdd_bh_eq, i.e. strictly smaller drawdown)
+        Else FAIL_DEMOTE_TO_SHADOW (triggers hard alert in order card & ops_monitor).
+    """
+    if not nav_rows:
+        return dict(
+            status="ACCUMULATING",
+            gate_triggered=False,
+            checkpoint_reached=False,
+            days_tracked=0,
+            months_elapsed=0.0,
+            core_switches=0,
+            db_switches=0,
+            ret_core_pct=0.0, maxdd_core_pct=0.0,
+            ret_db_pct=0.0, maxdd_db_pct=0.0,
+            ret_bh_eq_pct=0.0, maxdd_bh_eq_pct=0.0,
+            beats_bh_return=False, lower_bh_maxdd=False,
+            verdict_text="前瞻样本尚未初始化（0/20次切换，0.0/12.0个月）",
+        )
+
+    d0 = date.fromisoformat(nav_rows[0]["date"][:10])
+    d_last = date.fromisoformat(nav_rows[-1]["date"][:10])
+    months_elapsed = round((d_last - d0).days / 30.4375, 2)
+    core_switches = sum(1 for r in nav_rows if float(r.get("turn_core", 0) or 0) > 1e-6)
+    db_switches = sum(1 for r in nav_rows if float(r.get("turn_db", 0) or 0) > 1e-6)
+
+    nav_core = [float(r["nav_core_etf"]) for r in nav_rows]
+    nav_db = [float(r.get("nav_core_db", r["nav_core_etf"])) for r in nav_rows]
+    nav_500 = [float(r["nav_bh_510500"]) for r in nav_rows]
+    nav_1000 = [float(r["nav_bh_512100"]) for r in nav_rows]
+    nav_bh_eq = [0.5 * a + 0.5 * b for a, b in zip(nav_500, nav_1000)]
+
+    ret_core = nav_core[-1] / nav_core[0] - 1.0
+    ret_db = nav_db[-1] / nav_db[0] - 1.0
+    ret_bh_eq = nav_bh_eq[-1] / nav_bh_eq[0] - 1.0
+    dd_core = _running_maxdd(nav_core)
+    dd_db = _running_maxdd(nav_db)
+    dd_bh_eq = _running_maxdd(nav_bh_eq)
+
+    checkpoint_reached = nav_rows[-1]["date"][:10] >= checkpoint_date
+    gate_triggered = (months_elapsed >= min_months) or (core_switches >= min_switches)
+    beats_ret = ret_core > ret_bh_eq + 1e-9
+    lower_dd = dd_core > dd_bh_eq + 1e-9  # both <= 0; less negative means smaller drawdown
+
+    if not gate_triggered:
+        status = "ACCUMULATING"
+        cp_note = f"已到阶段检查点 {checkpoint_date}" if checkpoint_reached else f"距 {checkpoint_date} 阶段检查 {(date.fromisoformat(checkpoint_date) - d_last).days} 天"
+        verdict_text = (
+            f"前瞻累计中（{len(nav_rows)}日 / {months_elapsed:.1f}月 / 切换 {core_switches}/{min_switches} 次；{cp_note}）· "
+            f"当前 v1.0 {ret_core*100:+.2f}%(回撤{dd_core*100:.2f}%) vs 等权持有 {ret_bh_eq*100:+.2f}%(回撤{dd_bh_eq*100:.2f}%)"
+        )
+    elif beats_ret and lower_dd:
+        status = "PASS"
+        verdict_text = (
+            f"✅ 验收通过（{months_elapsed:.1f}月 / {core_switches}次切换）："
+            f"v1.0 {ret_core*100:+.2f}% > 等权持有 {ret_bh_eq*100:+.2f}% 且最大回撤 {dd_core*100:.2f}% 优于 {dd_bh_eq*100:.2f}%"
+        )
+    else:
+        status = "FAIL_DEMOTE_TO_SHADOW"
+        reasons = []
+        if not beats_ret:
+            reasons.append(f"收益未跑赢({ret_core*100:+.2f}% ≤ {ret_bh_eq*100:+.2f}%)")
+        if not lower_dd:
+            reasons.append(f"回撤未更小({dd_core*100:.2f}% ≤ {dd_bh_eq*100:.2f}%)")
+        verdict_text = f"❌ 验收未通过——自动触发降级为影子观察（{months_elapsed:.1f}月 / {core_switches}次切换）：{'且'.join(reasons)}"
+
+    return dict(
+        status=status,
+        gate_triggered=gate_triggered,
+        checkpoint_reached=checkpoint_reached,
+        freeze_date=freeze_date,
+        checkpoint_date=checkpoint_date,
+        days_tracked=len(nav_rows),
+        months_elapsed=months_elapsed,
+        core_switches=core_switches,
+        db_switches=db_switches,
+        ret_core_pct=round(ret_core * 100.0, 2),
+        maxdd_core_pct=round(dd_core * 100.0, 2),
+        ret_db_pct=round(ret_db * 100.0, 2),
+        maxdd_db_pct=round(dd_db * 100.0, 2),
+        ret_bh_eq_pct=round(ret_bh_eq * 100.0, 2),
+        maxdd_bh_eq_pct=round(dd_bh_eq * 100.0, 2),
+        beats_bh_return=beats_ret,
+        lower_bh_maxdd=lower_dd,
+        verdict_text=verdict_text,
+    )
+
+
 def inspect_nav_gaps(nav_rows: list[dict[str, str]]) -> list[dict[str, Any]]:
-    """Return any rows in paper_nav ledger that recorded a missed-day gap alert."""
     out = []
     for r in nav_rows:
         try:
@@ -903,7 +1011,6 @@ def inspect_nav_gaps(nav_rows: list[dict[str, str]]) -> list[dict[str, Any]]:
 
 
 def load_open_stock_positions(pos_path: Path) -> list[dict[str, Any]]:
-    """Load open satellite stock positions (creates template CSV if absent)."""
     pos_path.parent.mkdir(parents=True, exist_ok=True)
     if not pos_path.is_file():
         with pos_path.open("w", encoding="utf-8-sig", newline="") as f:

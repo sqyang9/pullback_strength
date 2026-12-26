@@ -257,9 +257,66 @@ class TestK2Engine(unittest.TestCase):
             self.assertEqual(rows[0]["gap_days"], "0")
             self.assertEqual(rows[0]["engine_hash"], "abc")
 
+    def test_acceptance_gate_accumulating_pass_and_fail_demote(self):
+        # 1. Early (<12m & <20 switches) -> ACCUMULATING
+        r_early = [
+            {"date": "2026-12-25", "nav_core_etf": "1.0", "nav_core_db": "1.0",
+             "nav_bh_510500": "1.0", "nav_bh_512100": "1.0", "turn_core": "0", "turn_db": "0"},
+            {"date": "2027-01-10", "nav_core_etf": "1.05", "nav_core_db": "1.03",
+             "nav_bh_510500": "1.02", "nav_bh_512100": "1.02", "turn_core": "0.3333", "turn_db": "0"},
+        ]
+        g1 = K2.evaluate_acceptance_gate(r_early)
+        self.assertEqual(g1["status"], "ACCUMULATING")
+        self.assertFalse(g1["gate_triggered"])
+
+        # 2. >=20 switches + beats return + smaller drawdown -> PASS
+        rows_pass = [{"date": "2026-12-25", "nav_core_etf": "1.0", "nav_core_db": "1.0",
+                      "nav_bh_510500": "1.0", "nav_bh_512100": "1.0", "turn_core": "0", "turn_db": "0"}]
+        dates = pd.bdate_range("2026-12-28", periods=25)
+        for i, dt in enumerate(dates):
+            # BH dips -15% then recovers to +5%; core dips -5% then rises to +12%
+            bh = 0.85 if i == 10 else (1.05 if i == 24 else 1.0)
+            co = 0.95 if i == 10 else (1.12 if i == 24 else 1.02)
+            rows_pass.append({
+                "date": str(dt.date()), "nav_core_etf": str(co), "nav_core_db": str(co),
+                "nav_bh_510500": str(bh), "nav_bh_512100": str(bh), "turn_core": "0.3333", "turn_db": "0",
+            })
+        g2 = K2.evaluate_acceptance_gate(rows_pass)
+        self.assertEqual(g2["status"], "PASS")
+        self.assertTrue(g2["gate_triggered"])
+
+        # 3. >=20 switches but lags BH return -> FAIL_DEMOTE_TO_SHADOW!
+        rows_fail = [dict(r) for r in rows_pass]
+        rows_fail[-1]["nav_core_etf"] = "1.01"  # below BH 1.05!
+        g3 = K2.evaluate_acceptance_gate(rows_fail)
+        self.assertEqual(g3["status"], "FAIL_DEMOTE_TO_SHADOW")
+        self.assertIn("降级为影子", g3["verdict_text"])
+
+    def test_split_anomaly_guard_blocks_corrupt_nav(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp, np_ = Path(td) / "sig.csv", Path(td) / "nav.csv"
+            d0 = pd.DataFrame([dict(date_str="2026-12-24", open=6.0, close=6.0, prev_close=6.0)])
+            K2.settle_paper_nav(sp, np_, "2026-12-24", {}, "h1", etf_histories={"sh510500": d0, "sh512100": d0, "sh510300": d0})
+            K2.append_signal_ledger(sp, {"signal_date": "2026-12-24", "w_core": 1.0, "w_nonc": 0.0})
+            # Simulate unadjusted 3-for-1 ETF split (-66% overnight gap) -> MUST block!
+            d1 = pd.DataFrame([
+                dict(date_str="2026-12-24", open=6.0, close=6.0, prev_close=6.0),
+                dict(date_str="2026-12-25", open=2.0, close=2.05, prev_close=6.0),
+            ])
+            with self.assertRaises(ValueError):
+                K2.settle_paper_nav(sp, np_, "2026-12-25", {}, "h1", etf_histories={"sh510500": d1, "sh512100": d1, "sh510300": d1})
+
+    def test_compute_stock_open_lots_blocks_open_below_stop(self):
+        bad = K2.compute_stock_open_lots(150_000.0, "sh600001", open_price=9.90, stop_price=10.00)
+        self.assertEqual(bad["action"], "放弃")
+        self.assertEqual(bad["shares"], 0)
+        ok = K2.compute_stock_open_lots(150_000.0, "sh600001", open_price=10.50, stop_price=10.00)
+        self.assertEqual(ok["action"], "可开仓")
+        self.assertEqual(ok["shares"], 3000)
+
     def test_repro_data_integrity(self):
         repro_dir = HERE / "repro_data"
-        for fn in ("market_breadth_history.csv", "etf_510500.csv", "etf_512100.csv", "etf_510300.csv"):
+        for fn in ("market_breadth_history.csv", "etf_510500.csv", "etf_512100.csv", "etf_510300.csv", "s1_stock_sleeve_nav.csv"):
             fp = repro_dir / fn
             self.assertTrue(fp.is_file(), f"Missing repro file: {fp}")
             df = pd.read_csv(fp)
