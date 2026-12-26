@@ -7,7 +7,8 @@ Tests:
   2. Real-ETF (510500 + 512100, and 4-ETF 510300/510500/159915/512100) exact verification (2017-2026 & 2021-2026).
   3. Friction Stress Test (ETF RT 0.10% / 0.20% / 0.30%; Stock RT 0.30% / 0.60%).
   4. Circular-Shift Permutation Test (2,000 draws) + Deflated Sharpe Ratio (DSR) on BOTH
-     Full Period (2009-2026) AND Strict 10-Year OOS (2017-2026).
+     Full Period (2009-2026) AND Historical Split Holdout (2017-2026; NOTE: not strict OOS
+     since architecture selection inspected 2017-2026 — true strict OOS starts post-2026-12-26 freeze).
 """
 from __future__ import annotations
 
@@ -111,7 +112,7 @@ def main():
     # PART 2: Real ETFs (510500 + 512100) + Stock Sleeve Dual-Engine & Friction Stress
     # =========================================================================
     print("\n" + "=" * 95)
-    print("PART 2: 真实可交易ETF (510500+512100) × 三形态双引擎 + 严苛摩擦压力测试 (2017-2026 10年OOS)")
+    print("PART 2: 真实可交易ETF (510500+512100) × 三形态双引擎 + 严苛摩擦压力测试 (2017-2026 历史分段留出验证，非严格样本外)")
     print("=" * 95)
     real_etfs = {
         "E500": K2.load_real_etf_adjusted("SH", "510500"),
@@ -238,9 +239,9 @@ def main():
         perm_rows.append(row)
 
     run_perm_etf("中证500·多周期波控20%(2009-26全期)", indices["ZZ500"], sw_v20, "2009-01-01")
-    run_perm_etf("中证500ETF(510500)·多周期波控20%(2017-26 OOS)", real_etfs["E500"], sw_v20, "2017-01-01")
-    run_perm_etf("中证1000ETF(512100)·多周期波控20%(2017-26 OOS)", real_etfs["E1000"], sw_v20, "2017-01-01")
-    run_perm_etf("国证2000·多周期波控20%(2017-26 OOS)", indices["GZ2000"], sw_v20, "2017-01-01")
+    run_perm_etf("中证500ETF(510500)·多周期波控20%(2017-26 历史分段)", real_etfs["E500"], sw_v20, "2017-01-01")
+    run_perm_etf("中证1000ETF(512100)·多周期波控20%(2017-26 历史分段)", real_etfs["E1000"], sw_v20, "2017-01-01")
+    run_perm_etf("国证2000·多周期波控20%(2017-26 历史分段)", indices["GZ2000"], sw_v20, "2017-01-01")
 
     # DSR on full 2009-2026 & 2017-2026 Dual-Engine B1_vol20 (0% cash)
     c_idx_v20 = core_dfs["波控 target_vol=20%"][0]
@@ -251,7 +252,7 @@ def main():
     mg_full["r_b1"] = 0.5 * mg_full["r_c"] + 0.5 * mg_full["r_s"]
     mg_full["nav_b1"] = np.cumprod(1.0 + mg_full["r_b1"].values)
     for plab, sdt in [("50/50双引擎(波控20%+S1,2009-26全期)", "2009-01-01"),
-                      ("50/50双引擎(波控20%+S1,2017-26 OOS)", "2017-01-01")]:
+                      ("50/50双引擎(波控20%+S1,2017-26 历史分段)", "2017-01-01")]:
         sub = mg_full[mg_full["date"] >= sdt]
         dr = sub["r_b1"].values
         n = len(dr)

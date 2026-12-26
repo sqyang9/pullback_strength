@@ -11,6 +11,8 @@ __pycache__/
 
 # 行情 / 统计明细等 CSV 数据表（前瞻账本与个人实盘持仓仅留本地）
 *.csv
+# 放行口径二轻量可复现数据包（3只ETF+全A宽度历史，合计约500KB）
+!systematic_k2/repro_data/*.csv
 
 # 本地复跑生成的站稳跟随图片与个人日报/持仓
 platform_stand_follow_20261225/*.png

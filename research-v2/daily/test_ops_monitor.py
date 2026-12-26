@@ -92,6 +92,15 @@ class TestOpsMonitor(unittest.TestCase):
             self.assertTrue(r2["healthy"], r2["alerts"])
             self.assertFalse((logs / "ALERT_MISSING_REPORT_2026-12-25.txt").is_file())
 
+            # Now simulate a K2 paper_nav missed-day gap alert -> ops_monitor MUST flag unhealthy!
+            (k2 / "ledger" / "k2_paper_nav.csv").write_text(
+                "date,gap_days,gap_alert\n2026-12-25,2,漏跑缺口补结\n", encoding="utf-8-sig"
+            )
+            r3 = OM.run_monitor("2026-12-25", runs_dir=runs, qfq_dir=qfq, snap_dir=snaps, k2_dir=k2, logs_dir=logs)
+            self.assertFalse(r3["healthy"])
+            self.assertTrue(any("漏跑缺口" in a for a in r3["alerts"]))
+            self.assertTrue((logs / "ALERT_MISSING_REPORT_2026-12-25.txt").is_file())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -247,16 +247,36 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
         elif not checks.get("replay_consistent"):
             alerts.append(f"口径一逐日回放校验发现不一致！详见 {ls_p}")
 
-    # 2. Caliber 2 report & ledger check
+    # 2. Caliber 2 report & ledger check (incl. paper_nav gap alert linkage)
     k2_html = k2_dir / "reports" / f"k2_order_{cut}.html"
+    k2_json = k2_dir / "reports" / f"k2_order_{cut}.json"
     k2_sig = k2_dir / "ledger" / "k2_daily_signals.csv"
+    k2_nav = k2_dir / "ledger" / "k2_paper_nav.csv"
     k2_checks = dict(
         order_html=k2_html.is_file() and k2_html.stat().st_size > 500,
         signal_logged=False,
+        no_nav_gap=True,
     )
     if k2_sig.is_file():
         with k2_sig.open("r", encoding="utf-8-sig", newline="") as f:
             k2_checks["signal_logged"] = any(r.get("signal_date") == cut for r in csv.DictReader(f))
+    if k2_nav.is_file():
+        with k2_nav.open("r", encoding="utf-8-sig", newline="") as f:
+            nav_rows = list(csv.DictReader(f))
+            today_nav = [r for r in nav_rows if r.get("date") == cut]
+            if today_nav:
+                ga = str(today_nav[-1].get("gap_alert", "")).strip()
+                gd = int(float(today_nav[-1].get("gap_days", 0) or 0))
+                if gd > 0 or ga:
+                    k2_checks["no_nav_gap"] = False
+                    alerts.append(f"口径二纸面净值存在漏跑缺口({cut}): {ga or f'gap_days={gd}'}")
+    if k2_json.is_file():
+        try:
+            k2_obj = json.loads(k2_json.read_text(encoding="utf8"))
+            for sw in (k2_obj.get("sector_warnings") or []):
+                alerts.append(f"口径二持仓台账告警: {sw}")
+        except Exception:
+            pass
     k2_ok = all(k2_checks.values())
     if not k2_checks["order_html"]:
         alerts.append(f"口径二缺失当日执行单: {k2_html}")

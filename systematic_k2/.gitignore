@@ -3,3 +3,4 @@ reports/
 ledger/
 __pycache__/
 *.pyc
+!repro_data/*.csv

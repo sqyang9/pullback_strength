@@ -2,6 +2,7 @@
 """Unit & Anti-Lookahead Verification Suite for systematic_k2 (口径二双引擎)."""
 from __future__ import annotations
 
+import csv
 import sys
 import tempfile
 import unittest
@@ -26,13 +27,13 @@ class TestK2Engine(unittest.TestCase):
         return pd.DataFrame({"date": dates, "ret": ret, "breadth60": b, "idx": idx})
 
     def test_zero_lookahead_invariance(self):
-        """Appending arbitrary future bars must NEVER alter historical signals (strict causality)."""
+        """Appending arbitrary future bars must NEVER alter historical signals (incl. Shadow-Deadband)."""
         df_full = self._sample_market(100)
         res_full = K2.compute_macro_signals(df_full)
         for cut_idx in [30, 50, 75]:
             df_trunc = df_full.iloc[:cut_idx].copy()
             res_trunc = K2.compute_macro_signals(df_trunc)
-            for col in ["b_ma5", "b_ma10", "b_ma20", "r20", "s5", "s10", "s20", "w_core", "w_nonc"]:
+            for col in ["b_ma5", "b_ma10", "b_ma20", "r20", "s5", "s10", "s20", "w_core", "w_core_db", "w_nonc"]:
                 a = res_full[col].iloc[:cut_idx].values
                 b = res_trunc[col].values
                 np.testing.assert_allclose(a, b, rtol=1e-12, atol=1e-12, equal_nan=True)
@@ -40,21 +41,28 @@ class TestK2Engine(unittest.TestCase):
     def test_hysteresis_min_hold_and_override(self):
         b = np.array([0.40, 0.45, 0.42, 0.35, 0.85, 0.70])
         ma = np.array([0.40, 0.40, 0.44, 0.40, 0.88, 0.80])
-        # i=0: 0; i=1: 0.45 > 0.41 -> 1 (hold=1); i=2: 0.42 < 0.43 but hold=1 < 2 -> stays 1 (hold=2);
-        # i=3: 0.35 < 0.39 and hold=2 >= 2 -> 0; i=4: 0.85 > 0.80 -> override 1 (hold=1);
-        # i=5: 0.70 < 0.79 but hold=1 < 2 -> stays 1
         st = K2.hysteresis_ma_state(b, ma, hi_thr=0.80, band=0.01, min_hold=2)
         np.testing.assert_array_equal(st, np.array([0., 1., 1., 0., 1., 1.]))
 
-    def test_etf_lot_sizing(self):
-        orders = K2.compute_etf_orders(150_000.0, 2.0 / 3.0, {"sh510500": 6.0, "sh512100": 2.5})
-        # Target = 150k * (2/3) * 0.5 = 50,000 each
-        # 510500: floor(50000 / 6.0 / 100)*100 = 8300 shares
-        # 512100: floor(50000 / 2.5 / 100)*100 = 20000 shares
-        self.assertEqual(orders[0]["target_shares"], 8300)
-        self.assertEqual(orders[1]["target_shares"], 20000)
+    def test_deadband_skips_single_step_and_triggers_large_jump(self):
+        w = np.array([0.0, 1/3, 2/3, 1.0, 2/3, 1/3, 0.0, 1.0])
+        # Start 0 -> 1/3 (skip, |dw|=0.33<0.5) -> 2/3 (jump to 2/3!) -> 1.0 (skip, 0.33<0.5)
+        # -> 2/3 (stay 2/3) -> 1/3 (skip, 0.33<0.5) -> 0.0 (jump to 0.0!) -> 1.0 (jump to 1.0!)
+        db = K2.apply_deadband_series(w, threshold=0.50)
+        np.testing.assert_allclose(db, np.array([0.0, 0.0, 2/3, 2/3, 2/3, 2/3, 0.0, 1.0]), atol=1e-9)
 
-    def test_stock_sector_dedup_and_cap(self):
+    def test_etf_lot_sizing_and_delta_vs_prev_weight(self):
+        orders = K2.compute_etf_orders(150_000.0, 2.0 / 3.0, {"sh510500": 6.0, "sh512100": 2.5}, prev_w=1.0 / 3.0)
+        self.assertEqual(orders[0]["target_shares"], 8300)
+        self.assertEqual(orders[0]["est_prev_shares"], 4100)
+        self.assertEqual(orders[0]["est_delta_shares"], 4200)
+        self.assertEqual(orders[0]["rebal_action"], "加仓")
+        self.assertEqual(orders[1]["target_shares"], 20000)
+        self.assertEqual(orders[1]["est_prev_shares"], 10000)
+        self.assertEqual(orders[1]["est_delta_shares"], 10000)
+
+    def test_stock_sector_dedup_auto_corrects_manual_csv_typo(self):
+        """Even if manual CSV mistypes an open position's sector, authoritative sector_map enforces dedup."""
         scan_res = {
             "platform_sig": [
                 {"sym": "sh600001", "name": "股票A", "date": "2026-12-25", "close": 10.0, "P": 9.5},
@@ -66,10 +74,18 @@ class TestK2Engine(unittest.TestCase):
         }
         sec_map = {
             "sh600001": ("BK001", "半导体"),
-            "sh600002": ("BK001", "半导体"),  # same sector as 600001 -> must be blocked!
-            "sz000001": ("BK002", "银行"),    # same sector as open position -> must be blocked!
+            "sh600002": ("BK001", "半导体"),
+            "sz000001": ("BK002", "银行"),
+            "sz000002": ("BK002", "银行"),
         }
-        open_pos = [{"sym": "sz000002", "sector": "BK002"}]
+        # Deliberately pass a WRONG manual sector 'BK999' for sz000002!
+        open_pos = [{"sym": "000002", "name": "万科A", "sector": "BK999", "sector_name": "手写错误",
+                     "buy_date": "2026-12-20", "entry_price": "10.0", "stop_price": "9.0"}]
+        validated, warns = K2.validate_and_enrich_positions(open_pos, sec_map)
+        self.assertEqual(validated[0]["sym"], "sz000002")
+        self.assertEqual(validated[0]["sector"], "BK002")
+        self.assertTrue(any("自动纠偏" in w for w in warns))
+
         res = K2.extract_stock_candidates_for_cut(
             scan_res, "2026-12-25", sec_map, open_pos, stock_sleeve_capital=150_000.0, cap=5, max_per_sector=1
         )
@@ -77,8 +93,72 @@ class TestK2Engine(unittest.TestCase):
         self.assertEqual(by_sym["sh600001"]["action"], "可开仓")
         self.assertEqual(by_sym["sh600002"]["action"], "跳过")
         self.assertIn("行业去重", by_sym["sh600002"]["reason"])
+        # sz000001 MUST still be blocked by sz000002's authoritative sector BK002 despite CSV typo!
         self.assertEqual(by_sym["sz000001"]["action"], "跳过")
         self.assertIn("行业去重", by_sym["sz000001"]["reason"])
+
+    def test_evaluate_open_stock_exits_stop_trailing_expiry_and_exdiv(self):
+        dates_long = pd.bdate_range("2026-09-01", periods=65)
+        cut = str(dates_long[-1].date())
+        d_buy_short = str(dates_long[-5].date())
+        d_buy_old = str(dates_long[0].date())  # 64 trading days before cut -> >=60 expiry!
+
+        def mock_loader(sym: str, _cut: str):
+            if sym == "sh600010":
+                # Touches initial stop 9.50 intraday on cut
+                df = pd.DataFrame({
+                    "date": dates_long[-5:], "open": [10.0, 10.2, 10.1, 9.8, 9.7],
+                    "high": [10.3, 10.4, 10.2, 9.9, 9.8], "low": [9.9, 10.0, 9.8, 9.6, 9.45],
+                    "close": [10.1, 10.2, 9.9, 9.7, 9.6], "prev_close": [10.0, 10.1, 10.2, 9.9, 9.7],
+                })
+                return df, {}
+            if sym == "sh600020":
+                # Rallies to highest_close=20.0 -> trail_line=17.0 > stop=10.0; drops to low=16.8 on cut
+                df = pd.DataFrame({
+                    "date": dates_long[-5:], "open": [11.0, 15.0, 19.0, 18.5, 17.5],
+                    "high": [12.0, 16.0, 20.5, 19.0, 17.8], "low": [10.8, 14.8, 18.5, 17.2, 16.8],
+                    "close": [11.5, 15.5, 20.0, 17.6, 17.1], "prev_close": [11.0, 11.5, 15.5, 20.0, 17.6],
+                })
+                return df, {}
+            if sym == "sh600030":
+                # Held 64 trading days, safely above stop -> must trigger 60-day expiry!
+                df = pd.DataFrame({
+                    "date": dates_long, "open": 10.5, "high": 10.8, "low": 10.2,
+                    "close": 10.6, "prev_close": 10.5,
+                })
+                return df, {}
+            if sym == "sh600040":
+                # Ex-dividend 2-for-1 split after buy_date (fmap[buy_date] = 0.5):
+                # bought at 20.0, stop 18.0 -> after split adjusted to entry=10.0, stop=9.0; cur_close=10.5 -> HOLD!
+                df = pd.DataFrame({
+                    "date": dates_long[-5:], "open": [10.0, 10.2, 10.3, 10.4, 10.5],
+                    "high": [10.2, 10.4, 10.5, 10.6, 10.7], "low": [9.9, 10.1, 10.2, 10.3, 10.4],
+                    "close": [10.1, 10.3, 10.4, 10.5, 10.6], "prev_close": [10.0, 10.1, 10.3, 10.4, 10.5],
+                })
+                return df, {d_buy_short: 0.5}
+            return None, {}
+
+        positions = [
+            dict(sym="sh600010", name="止损股", form="平台", sector="B1", sector_name="电子",
+                 buy_date=d_buy_short, entry_price="10.0", stop_price="9.5", shares="1000", highest_close="10.2"),
+            dict(sym="sh600020", name="移动止盈股", form="VCP", sector="B2", sector_name="医药",
+                 buy_date=d_buy_short, entry_price="11.0", stop_price="10.0", shares="500", highest_close=""),
+            dict(sym="sh600030", name="到期股", form="trough", sector="B3", sector_name="化工",
+                 buy_date=d_buy_old, entry_price="10.0", stop_price="8.5", shares="800", highest_close="10.6"),
+            dict(sym="sh600040", name="除权股", form="平台", sector="B4", sector_name="机械",
+                 buy_date=d_buy_short, entry_price="20.0", stop_price="18.0", shares="400", highest_close="20.0"),
+        ]
+        exits = K2.evaluate_open_stock_exits(positions, cut, price_loader=mock_loader)
+        by_sym = {e["sym"]: e for e in exits}
+        self.assertEqual(by_sym["sh600010"]["exit_action"], "明日开盘卖出")
+        self.assertIn("初始止损", by_sym["sh600010"]["exit_reason"])
+        self.assertEqual(by_sym["sh600020"]["exit_action"], "明日开盘卖出")
+        self.assertIn("15%移动保护线", by_sym["sh600020"]["exit_reason"])
+        self.assertAlmostEqual(by_sym["sh600020"]["protect_line"], 17.0, places=3)
+        self.assertEqual(by_sym["sh600030"]["exit_action"], "明日开盘卖出")
+        self.assertIn("满60交易日到期", by_sym["sh600030"]["exit_reason"])
+        self.assertEqual(by_sym["sh600040"]["exit_action"], "继续持有")
+        self.assertTrue(by_sym["sh600040"]["exdiv_adjusted"])
 
     def test_ledger_idempotency_and_paper_nav_settlement(self):
         with tempfile.TemporaryDirectory() as td:
@@ -90,25 +170,101 @@ class TestK2Engine(unittest.TestCase):
                 "sh510300": dict(symbol="sh510300", date="2026-12-24", open=4.0, close=4.0, prev_close=4.0),
             }
             self.assertEqual(K2.settle_paper_nav(sp, np_, "2026-12-24", bars_d1, "h1"), "initialized_day0")
-            self.assertEqual(K2.append_signal_ledger(sp, {"signal_date": "2026-12-24", "w_core": 1.0, "w_nonc": 0.0}), "appended")
-            # Idempotent re-write
+            self.assertEqual(K2.append_signal_ledger(sp, {"signal_date": "2026-12-24", "w_core": 1/3, "w_core_db": 0.0, "w_nonc": 0.0}), "appended")
             self.assertEqual(K2.append_signal_ledger(sp, {"signal_date": "2026-12-24", "w_core": 0.0, "w_nonc": 0.0}), "exists_skipped")
-            # Out-of-order rejection
             with self.assertRaises(ValueError):
                 K2.append_signal_ledger(sp, {"signal_date": "2026-12-23", "w_core": 0.0, "w_nonc": 0.0})
-            # Day 2: both ETFs open flat then rally +2% intraday -> core_etf (w=1.0) should gain +2% minus 0.05% half-RT fee!
+
+            # Day 2: +3% intraday rally. v1.0 steps 0 -> 1/3, while Shadow-Deadband (|dw|=0.33 < 0.5) stays at 0!
             bars_d2 = {
-                "sh510500": dict(symbol="sh510500", date="2026-12-25", open=6.0, close=6.12, prev_close=6.0),
-                "sh512100": dict(symbol="sh512100", date="2026-12-25", open=2.0, close=2.04, prev_close=2.0),
+                "sh510500": dict(symbol="sh510500", date="2026-12-25", open=6.0, close=6.18, prev_close=6.0),
+                "sh512100": dict(symbol="sh512100", date="2026-12-25", open=2.0, close=2.06, prev_close=2.0),
                 "sh510300": dict(symbol="sh510300", date="2026-12-25", open=4.0, close=4.00, prev_close=4.0),
             }
             self.assertEqual(K2.settle_paper_nav(sp, np_, "2026-12-25", bars_d2, "h1", fee_rt=0.001), "settled")
             rows = K2.load_csv_rows(np_)
             self.assertEqual(len(rows), 2)
-            # (1 - 0.0005) * 1.02 = 1.01949
-            self.assertAlmostEqual(float(rows[-1]["nav_core_etf"]), 1.01949, places=5)
-            # NonC stayed 0% -> 1.0000
-            self.assertAlmostEqual(float(rows[-1]["nav_nonc_etf"]), 1.0, places=5)
+            # v1.0: (1 - (1/3)*0.0005) * (1 + (1/3)*0.03)
+            expected_core = (1.0 - (1/3) * 0.0005) * (1.0 + (1/3) * 0.03)
+            self.assertAlmostEqual(float(rows[-1]["nav_core_etf"]), expected_core, places=5)
+            # Shadow-Deadband skipped 1/3 step -> stayed 0.0 -> nav=1.0000
+            self.assertAlmostEqual(float(rows[-1]["w_db_exec"]), 0.0, places=4)
+            self.assertAlmostEqual(float(rows[-1]["nav_core_db"]), 1.0, places=5)
+            self.assertEqual(K2.inspect_nav_gaps(rows), [])
+
+    def test_paper_nav_gap_detection_and_multiday_catchup(self):
+        """Missing intermediate trading days must NEVER swallow returns and MUST emit gap alerts."""
+        with tempfile.TemporaryDirectory() as td:
+            sp = Path(td) / "signals.csv"
+            np_ = Path(td) / "nav.csv"
+            # Full 4-day ETF history: Dec 24 (Day 0), Dec 25 (missed run!), Dec 26 (missed run!), Dec 29 (today)
+            hist_500 = pd.DataFrame([
+                dict(date_str="2026-12-24", open=10.0, close=10.0, prev_close=10.0),
+                dict(date_str="2026-12-25", open=10.0, close=10.5, prev_close=10.0),   # +5% intraday
+                dict(date_str="2026-12-26", open=10.5, close=11.025, prev_close=10.5), # +5% intraday
+                dict(date_str="2026-12-29", open=11.025, close=11.025, prev_close=11.025), # flat
+            ])
+            hists = {"sh510500": hist_500, "sh512100": hist_500.copy(), "sh510300": hist_500.copy()}
+
+            self.assertEqual(K2.settle_paper_nav(sp, np_, "2026-12-24", {}, "h1", etf_histories=hists), "initialized_day0")
+            # Signal recorded on Dec 24: w_core = 1.0 (full entry on Dec 25 open!). Dec 25 & Dec 26 NOT run!
+            K2.append_signal_ledger(sp, {"signal_date": "2026-12-24", "w_core": 1.0, "w_core_db": 1.0, "w_nonc": 0.0})
+
+            st = K2.settle_paper_nav(sp, np_, "2026-12-29", {}, "h1", fee_rt=0.001, etf_histories=hists)
+            self.assertEqual(st, "settled_with_gap(2)")
+            rows = K2.load_csv_rows(np_)
+            # Must have ALL 4 trading days (Dec 24, 25, 26, 29), zero swallowed days!
+            self.assertEqual([r["date"] for r in rows], ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-29"])
+            # Dec 25 entered at 1.0 (-0.05% fee) and gained +5%; Dec 26 held 1.0 (missing Dec 25 signal) and gained +5%!
+            expected_nav = (1.0 - 0.0005) * 1.05 * 1.05
+            self.assertAlmostEqual(float(rows[-1]["nav_core_etf"]), expected_nav, places=5)
+            # Buy&Hold benchmark must also reflect full +10.25% compound return, NOT 0%!
+            self.assertAlmostEqual(float(rows[-1]["nav_bh_510500"]), 1.1025, places=4)
+            gaps = K2.inspect_nav_gaps(rows)
+            self.assertGreaterEqual(len(gaps), 2)
+            self.assertTrue(any("漏跑缺口补结" in g["gap_alert"] for g in gaps))
+
+    def test_legacy_csv_schema_migration_preserves_existing_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            np_ = Path(td) / "k2_paper_nav.csv"
+            old_cols = [
+                "date", "prev_date", "w_core_exec", "w_nonc_exec",
+                "ret_510500", "ret_512100", "ret_510300",
+                "nav_core_etf", "nav_nonc_etf",
+                "nav_bh_510300", "nav_bh_510500", "nav_bh_512100",
+                "turn_core", "turn_nonc", "engine_hash",
+            ]
+            with np_.open("w", encoding="utf-8-sig", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=old_cols)
+                w.writeheader()
+                w.writerow({
+                    "date": "2026-12-25", "prev_date": "", "w_core_exec": "0.0", "w_nonc_exec": "0.0",
+                    "ret_510500": "0.0", "ret_512100": "0.0", "ret_510300": "0.0",
+                    "nav_core_etf": "1.0", "nav_nonc_etf": "1.0",
+                    "nav_bh_510300": "1.0", "nav_bh_510500": "1.0", "nav_bh_512100": "1.0",
+                    "turn_core": "0.0", "turn_nonc": "0.0", "engine_hash": "abc",
+                })
+            bars = {
+                "sh510500": dict(symbol="sh510500", date="2026-12-25", open=6.0, close=6.0, prev_close=6.0),
+                "sh512100": dict(symbol="sh512100", date="2026-12-25", open=2.0, close=2.0, prev_close=2.0),
+                "sh510300": dict(symbol="sh510300", date="2026-12-25", open=4.0, close=4.0, prev_close=4.0),
+            }
+            st = K2.settle_paper_nav(Path(td) / "sig.csv", np_, "2026-12-25", bars, "abc")
+            self.assertEqual(st, "exists_skipped")
+            rows = K2.load_csv_rows(np_)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["nav_core_db"], "1.0")
+            self.assertEqual(rows[0]["gap_days"], "0")
+            self.assertEqual(rows[0]["engine_hash"], "abc")
+
+    def test_repro_data_integrity(self):
+        repro_dir = HERE / "repro_data"
+        for fn in ("market_breadth_history.csv", "etf_510500.csv", "etf_512100.csv", "etf_510300.csv"):
+            fp = repro_dir / fn
+            self.assertTrue(fp.is_file(), f"Missing repro file: {fp}")
+            df = pd.read_csv(fp)
+            self.assertGreater(len(df), 2000)
+            self.assertTrue(pd.to_datetime(df["date"]).is_monotonic_increasing)
 
 
 if __name__ == "__main__":
