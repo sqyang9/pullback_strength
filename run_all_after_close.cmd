@@ -93,24 +93,25 @@ if not "%RC2%"=="0" (
 
 echo.
 echo === 4/5  口径二: 全定量双引擎明日执行单 + 纸面净值结算 ===
-if exist "%K2RUN%" (
-  "%PY%" -X utf8 -B "%K2RUN%" --capital 300000 --etf-share 0.5
-  set "RCK2=%errorlevel%"
-  if not "%RCK2%"=="0" echo [WARN] 口径二运行异常 ^(rc=%RCK2%^), 不影响口径一报告。
-) else (
+if not exist "%K2RUN%" (
   echo [WARN] systematic_k2\run_k2_daily.py not found, skip 口径二
+  goto :ops_check
 )
+"%PY%" -X utf8 -B "%K2RUN%" --capital 300000 --etf-share 0.5
+set "RCK2=%errorlevel%"
+if not "%RCK2%"=="0" echo [WARN] 口径二运行异常 ^(rc=%RCK2%^), 不影响口径一报告。
 
 :ops_check
 echo.
 echo === 5/5  运维体检: 复权因子漂移快照 + 双口径报告缺失告警 ===
-if exist "%OPSMON%" (
-  "%PY%" -X utf8 -B "%OPSMON%"
-  set "RCOPS=%errorlevel%"
-) else (
+if not exist "%OPSMON%" (
   echo [WARN] ops_monitor.py not found, skip ops check
+  goto :summary
 )
+"%PY%" -X utf8 -B "%OPSMON%"
+set "RCOPS=%errorlevel%"
 
+:summary
 echo.
 echo === finished ^(kdata=%RC1%, 60min=%RC60%, v2=%RC2%, k2=%RCK2%, ops=%RCOPS%^) ===
 set "FINAL_RC=%RC2%"
