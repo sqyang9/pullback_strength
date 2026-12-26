@@ -101,6 +101,19 @@ class TestOpsMonitor(unittest.TestCase):
             self.assertTrue(any("漏跑缺口" in a for a in r3["alerts"]))
             self.assertTrue((logs / "ALERT_MISSING_REPORT_2026-12-25.txt").is_file())
 
+            # Clear K2 gap, simulate Caliber 1 missed-day gap + decision tampering -> ops_monitor MUST alert both!
+            (k2 / "ledger" / "k2_paper_nav.csv").write_text("date,gap_days,gap_alert\n2026-12-25,0,\n", encoding="utf-8-sig")
+            (rdir / "ledger_sync.json").write_text(json.dumps({
+                "replay": {"consistent": True},
+                "gap_days": 1,
+                "gap_alert": "漏跑 1 个交易日(2026-12-24)",
+                "decision_audit": {"integrity_ok": False, "tampered": ["600001 哈希不匹配"]},
+            }), encoding="utf8")
+            r4 = OM.run_monitor("2026-12-25", runs_dir=runs, qfq_dir=qfq, snap_dir=snaps, k2_dir=k2, logs_dir=logs)
+            self.assertFalse(r4["healthy"])
+            self.assertTrue(any("口径一前瞻账漏跑缺口" in a for a in r4["alerts"]))
+            self.assertTrue(any("口径一前瞻决策账完整性异常" in a for a in r4["alerts"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

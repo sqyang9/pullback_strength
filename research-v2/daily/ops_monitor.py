@@ -233,6 +233,16 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
             ls = json.loads(ls_p.read_text(encoding="utf8"))
             checks["ledger_sync_json"] = True
             checks["replay_consistent"] = bool((ls.get("replay") or {}).get("consistent", False))
+            c1_gap_days = int(ls.get("gap_days", 0) or 0)
+            c1_gap_alert = str(ls.get("gap_alert", "") or "").strip()
+            da = ls.get("decision_audit") or {}
+            checks["c1_no_gap"] = (c1_gap_days == 0 and not c1_gap_alert)
+            checks["c1_decision_integrity"] = bool(da.get("integrity_ok", True))
+            if not checks["c1_no_gap"]:
+                alerts.append(f"口径一前瞻账漏跑缺口({cut}): {c1_gap_alert or f'gap_days={c1_gap_days}'}")
+            if not checks["c1_decision_integrity"]:
+                errs = (da.get("chain_errors") or []) + (da.get("untimestamped") or []) + (da.get("tampered") or [])
+                alerts.append(f"口径一前瞻决策账完整性异常({cut}): {'；'.join(errs[:3])}")
         else:
             checks["ledger_sync_json"] = False
             checks["replay_consistent"] = False
