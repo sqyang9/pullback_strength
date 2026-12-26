@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""运维健康检查：复权因子历史漂移快照监控 + 双口径当日报告缺失告警。
+"""运维健康检查：全维度复权因子历史漂移监控 + 双口径完整性与验收门告警。
 
 只读检查，不修改任何冻结信号口径：
-  1. 复权因子快照与漂移检测（research-v2/local_runs/_qfq_snapshots/）：
-     - 对每只股票的缓存新浪前复权因子序列按日期排序，提取相邻除权日比值 f[i]/f[i+1]（对新增除权不变量！）
-     - 与上一份快照逐股比对历史日期段的相邻比值：
-       * 新增最新除权日 -> 正常新除权（new_exdiv），不误报；
-       * 既有历史日期的比值变化 > 1e-5 -> 历史复权因子被上游改写（historical_drifts），显式报警！
-  2. 双口径当日报告完整度体检：
-     - 口径一：最新 local_runs/<cut>_*/report.html 存在且含行情图、PSF_V2 节、LEDGER_AUDIT 节，
-       且 ledger_sync.json 回放 consistent=True；
-     - 口径二：systematic_k2/reports/k2_order_<cut>.html 存在，且 k2_daily_signals.csv 含 <cut>；
-  3. 告警落盘：
-     - 写入 logs/ops_health_<cut>.json 与追加 logs/ops_health.log；
-     - 若存在缺报/漂移/回放不一致，写入 logs/ALERT_MISSING_REPORT_<cut>.txt 并打印醒目 [ALERT]；
-     - 若当日全部通过，自动清理同日旧告警文件。
+  1. 复权因子快照与漂移检测（堵死所有漏报盲区）：
+     - 相邻除权日比值 f[i]/f[i+1]（对新增最新除权不变量），双向比对：
+       * 既有历史日期比值变化或消失 -> historical_drifts 报警；
+       * 在 prev_latest_d 之前回插新历史除权日 -> historical_drifts 报警；
+       * latest_d 倒退、单行因子被改写、或整股因子历史被清空 -> historical_drifts 报警；
+       * 缓存大面积缺失（missing_symbols > max(5, 5% prev)）、缓存为空或大量过期 cut -> 显式报警！
+  2. 双口径当日报告与前瞻账本完整性体检：
+     - 口径一：report.html、图、PSF_V2/LEDGER_AUDIT 区块、回放一致、无漏跑缺口、决策哈希链完整、事件在线核查状态；
+     - 口径二：k2_order_<cut>.html/json、信号账本、纸面净值无漏跑缺口、持仓台账行业无冲突、验收门自动判定未触发降级；
+  3. 告警落盘：写入 logs/ops_health_<cut>.json、logs/ops_health.log 与 logs/ALERT_MISSING_REPORT_<cut>.txt。
 
 用法：
   python -X utf8 -B research-v2/daily/ops_monitor.py [--cut YYYY-MM-DD] [--strict]
@@ -26,7 +23,6 @@ import csv
 import hashlib
 import json
 import os
-import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -61,13 +57,8 @@ def detect_target_cut(kdata_dir: Path = KDATA) -> str:
     return date.today().isoformat()
 
 
-def _normalize_qfq_ratios(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Build ex-div-invariant adjacent ratio map: date_i -> round(f[i]/f[i+1], 8).
-
-    When a brand new corporate action occurs on date T_new > T_prev_max, all historical f[i]
-    are rescaled by the same constant, so every historical adjacent ratio f[i]/f[i+1] stays
-    strictly invariant! Only an upstream historical rewrite changes historical adjacent ratios.
-    """
+def _normalize_qfq_ratios(rows: list[dict[str, Any]], file_cut: str = "") -> dict[str, Any]:
+    """Build ex-div-invariant adjacent ratio map + single-row/boundary metadata to close all blind spots."""
     pts = []
     for r in rows:
         d = str(r.get("d", ""))[:10]
@@ -78,7 +69,6 @@ def _normalize_qfq_ratios(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if d and fv > 0:
             pts.append((d, fv))
     pts.sort(key=lambda x: x[0])
-    # Deduplicate same date keeping last
     dedup: list[tuple[str, float]] = []
     for d, fv in pts:
         if dedup and dedup[-1][0] == d:
@@ -86,7 +76,7 @@ def _normalize_qfq_ratios(rows: list[dict[str, Any]]) -> dict[str, Any]:
         else:
             dedup.append((d, fv))
     if not dedup:
-        return dict(n=0, latest_d="", ratios={}, sig="")
+        return dict(n=0, first_d="", latest_d="", latest_f=None, ratios={}, sig="EMPTY", cut=file_cut)
     ratios: dict[str, float] = {}
     for i in range(len(dedup) - 1):
         d_i, f_i = dedup[i]
@@ -95,9 +85,12 @@ def _normalize_qfq_ratios(rows: list[dict[str, Any]]) -> dict[str, Any]:
     raw_sig = json.dumps(ratios, sort_keys=True, separators=(",", ":")).encode("utf8")
     return dict(
         n=len(dedup),
+        first_d=dedup[0][0],
         latest_d=dedup[-1][0],
+        latest_f=round(dedup[-1][1], 8),
         ratios=ratios,
         sig=hashlib.sha256(raw_sig).hexdigest()[:16],
+        cut=file_cut,
     )
 
 
@@ -110,18 +103,24 @@ def build_qfq_snapshot(qfq_dir: Path = QFQ_DIR) -> dict[str, dict[str, Any]]:
         try:
             obj = json.loads(fp.read_text(encoding="utf8"))
             rows = obj.get("rows") or []
-            snap[sym] = _normalize_qfq_ratios(rows)
-        except Exception:
-            snap[sym] = dict(n=-1, latest_d="", ratios={}, sig="PARSE_ERROR")
+            file_cut = str(obj.get("cut") or "")[:10]
+            snap[sym] = _normalize_qfq_ratios(rows, file_cut=file_cut)
+        except Exception as exc:
+            snap[sym] = dict(
+                n=-1, first_d="", latest_d="", latest_f=None, ratios={},
+                sig="PARSE_ERROR", cut="", error=f"{type(exc).__name__}:{str(exc)[:60]}",
+            )
     return snap
 
 
 def compare_qfq_snapshots(prev_snap: dict[str, dict[str, Any]],
                           cur_snap: dict[str, dict[str, Any]],
-                          tol: float = DRIFT_TOL) -> dict[str, Any]:
+                          tol: float = DRIFT_TOL,
+                          target_cut: str = "") -> dict[str, Any]:
     new_exdiv = []
     historical_drifts = []
     parse_errors = []
+    stale_cut_syms = []
     missing_syms = sorted(set(prev_snap) - set(cur_snap))
     added_syms = sorted(set(cur_snap) - set(prev_snap))
 
@@ -129,34 +128,63 @@ def compare_qfq_snapshots(prev_snap: dict[str, dict[str, Any]],
         if cur.get("sig") == "PARSE_ERROR":
             parse_errors.append(sym)
             continue
+        if target_cut and cur.get("cut") and cur.get("cut") < target_cut:
+            stale_cut_syms.append(sym)
         prev = prev_snap.get(sym)
         if prev is None or prev.get("sig") == "PARSE_ERROR":
             continue
-        if cur.get("sig") == prev.get("sig") and cur.get("latest_d") == prev.get("latest_d"):
-            continue
-        # Compare all historical ratio dates present in BOTH prev and cur
-        p_rat = prev.get("ratios") or {}
-        c_rat = cur.get("ratios") or {}
-        changed_dates = []
-        for d, pv in p_rat.items():
-            if d not in c_rat:
-                changed_dates.append(dict(date=d, prev=pv, cur=None))
-            elif abs(float(c_rat[d]) - float(pv)) > tol:
-                changed_dates.append(dict(date=d, prev=pv, cur=c_rat[d]))
+
+        prev_n = int(prev.get("n") or 0)
+        cur_n = int(cur.get("n") or 0)
+        prev_latest = str(prev.get("latest_d") or "")
+        cur_latest = str(cur.get("latest_d") or "")
+
+        changed_dates: list[dict[str, Any]] = []
+        # 1. Factor history wiped out
+        if prev_n > 0 and cur_n == 0:
+            changed_dates.append(dict(date=prev_latest, reason="factor_wiped", prev=prev_n, cur=0))
+        # 2. Latest ex-div date regressed backwards
+        elif prev_latest and cur_latest and cur_latest < prev_latest:
+            changed_dates.append(dict(date=prev_latest, reason="latest_date_regressed", prev=prev_latest, cur=cur_latest))
+        # 3. Single-row stock rewritten (ratios dict is empty when n==1!)
+        elif prev_n == 1 and cur_n == 1:
+            pf, cf = prev.get("latest_f"), cur.get("latest_f")
+            if cur_latest != prev_latest:
+                changed_dates.append(dict(date=prev_latest, reason="single_row_date_changed", prev=prev_latest, cur=cur_latest))
+            elif pf is not None and cf is not None and abs(float(cf) - float(pf)) > tol:
+                changed_dates.append(dict(date=prev_latest, reason="single_row_factor_changed", prev=pf, cur=cf))
+        else:
+            p_rat = prev.get("ratios") or {}
+            c_rat = cur.get("ratios") or {}
+            # 4a. Check all previously known historical dates (value changed or deleted)
+            for d, pv in p_rat.items():
+                if d not in c_rat:
+                    changed_dates.append(dict(date=d, reason="historical_date_deleted", prev=pv, cur=None))
+                elif abs(float(c_rat[d]) - float(pv)) > tol:
+                    changed_dates.append(dict(date=d, reason="historical_ratio_changed", prev=pv, cur=c_rat[d]))
+            # 4b. Check reverse direction: upstream BACK-INSERTED a historical ex-div strictly before prev_latest!
+            if prev_latest:
+                for d, cv in c_rat.items():
+                    if d < prev_latest and d not in p_rat:
+                        changed_dates.append(dict(date=d, reason="historical_date_back_inserted", prev=None, cur=cv))
+
         if changed_dates:
             historical_drifts.append(dict(
                 sym=sym, n_changed=len(changed_dates),
                 samples=changed_dates[:3],
-                prev_latest=prev.get("latest_d"), cur_latest=cur.get("latest_d"),
+                prev_latest=prev_latest, cur_latest=cur_latest,
             ))
-        elif cur.get("latest_d", "") > prev.get("latest_d", ""):
-            new_exdiv.append(dict(sym=sym, prev_latest=prev.get("latest_d"), cur_latest=cur.get("latest_d")))
+        elif cur_latest > prev_latest and prev_n > 0:
+            new_exdiv.append(dict(sym=sym, prev_latest=prev_latest, cur_latest=cur_latest))
 
     return dict(
         total_symbols=len(cur_snap),
         prev_symbols=len(prev_snap),
         added_symbols=len(added_syms),
         missing_symbols=len(missing_syms),
+        missing_samples=missing_syms[:10],
+        stale_cut_count=len(stale_cut_syms),
+        stale_cut_samples=stale_cut_syms[:10],
         parse_errors=parse_errors,
         new_exdiv_count=len(new_exdiv),
         new_exdiv_samples=new_exdiv[:10],
@@ -168,7 +196,6 @@ def compare_qfq_snapshots(prev_snap: dict[str, dict[str, Any]],
 def run_qfq_drift_monitor(cut: str, qfq_dir: Path = QFQ_DIR, snap_dir: Path = SNAP_DIR) -> dict[str, Any]:
     snap_dir.mkdir(parents=True, exist_ok=True)
     cur_snap = build_qfq_snapshot(qfq_dir)
-    # Find latest previous snapshot strictly before cut
     prev_files = sorted(
         [p for p in snap_dir.glob("snapshot_*.json") if p.stem[9:19] < cut],
         key=lambda p: p.name,
@@ -177,12 +204,18 @@ def run_qfq_drift_monitor(cut: str, qfq_dir: Path = QFQ_DIR, snap_dir: Path = SN
         prev_path = prev_files[-1]
         prev_obj = json.loads(prev_path.read_text(encoding="utf8"))
         prev_snap = prev_obj.get("symbols") or {}
-        diff = compare_qfq_snapshots(prev_snap, cur_snap)
+        diff = compare_qfq_snapshots(prev_snap, cur_snap, target_cut=cut)
         diff["prev_snapshot"] = prev_path.name
     else:
+        stale_cut_syms = [
+            s for s, v in cur_snap.items()
+            if v.get("sig") != "PARSE_ERROR" and v.get("cut") and v.get("cut") < cut
+        ]
         diff = dict(
             total_symbols=len(cur_snap), prev_symbols=0, added_symbols=len(cur_snap),
-            missing_symbols=0, parse_errors=[s for s, v in cur_snap.items() if v.get("sig") == "PARSE_ERROR"],
+            missing_symbols=0, missing_samples=[],
+            stale_cut_count=len(stale_cut_syms), stale_cut_samples=stale_cut_syms[:10],
+            parse_errors=[s for s, v in cur_snap.items() if v.get("sig") == "PARSE_ERROR"],
             new_exdiv_count=0, new_exdiv_samples=[], historical_drift_count=0,
             historical_drifts=[], prev_snapshot=None,
         )
@@ -193,18 +226,18 @@ def run_qfq_drift_monitor(cut: str, qfq_dir: Path = QFQ_DIR, snap_dir: Path = SN
                    ensure_ascii=False, separators=(",", ":")),
         encoding="utf8",
     )
-    # Retain only last MAX_SNAPSHOTS files
     all_snaps = sorted(snap_dir.glob("snapshot_*.json"), key=lambda p: p.name)
     for old in all_snaps[:-MAX_SNAPSHOTS]:
         try:
             old.unlink()
-        except OSError:
-            pass
+        except OSError as exc:
+            print(f"[WARN] 清理旧复权快照失败({old}): {exc}", flush=True)
     return diff
 
 
 def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_DIR) -> dict[str, Any]:
     alerts: list[str] = []
+    warnings: list[str] = []
 
     # 1. Caliber 1 report check
     c1_dirs = sorted(
@@ -230,19 +263,27 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
         else:
             checks["report_html"] = False
         if ls_p.is_file():
-            ls = json.loads(ls_p.read_text(encoding="utf8"))
-            checks["ledger_sync_json"] = True
-            checks["replay_consistent"] = bool((ls.get("replay") or {}).get("consistent", False))
-            c1_gap_days = int(ls.get("gap_days", 0) or 0)
-            c1_gap_alert = str(ls.get("gap_alert", "") or "").strip()
-            da = ls.get("decision_audit") or {}
-            checks["c1_no_gap"] = (c1_gap_days == 0 and not c1_gap_alert)
-            checks["c1_decision_integrity"] = bool(da.get("integrity_ok", True))
-            if not checks["c1_no_gap"]:
-                alerts.append(f"口径一前瞻账漏跑缺口({cut}): {c1_gap_alert or f'gap_days={c1_gap_days}'}")
-            if not checks["c1_decision_integrity"]:
-                errs = (da.get("chain_errors") or []) + (da.get("untimestamped") or []) + (da.get("tampered") or [])
-                alerts.append(f"口径一前瞻决策账完整性异常({cut}): {'；'.join(errs[:3])}")
+            try:
+                ls = json.loads(ls_p.read_text(encoding="utf8"))
+                checks["ledger_sync_json"] = True
+                checks["replay_consistent"] = bool((ls.get("replay") or {}).get("consistent", False))
+                c1_gap_days = int(ls.get("gap_days", 0) or 0)
+                c1_gap_alert = str(ls.get("gap_alert", "") or "").strip()
+                da = ls.get("decision_audit") or {}
+                checks["c1_no_gap"] = (c1_gap_days == 0 and not c1_gap_alert)
+                checks["c1_decision_integrity"] = bool(da.get("integrity_ok", True))
+                if not checks["c1_no_gap"]:
+                    alerts.append(f"口径一前瞻账漏跑缺口({cut}): {c1_gap_alert or f'gap_days={c1_gap_days}'}")
+                if not checks["c1_decision_integrity"]:
+                    errs = (da.get("chain_errors") or []) + (da.get("untimestamped") or []) + (da.get("tampered") or [])
+                    alerts.append(f"口径一前瞻决策账完整性异常({cut}): {'；'.join(errs[:3])}")
+                ev_sum = ls.get("event_risk_summary") or {}
+                if ev_sum.get("degraded"):
+                    warnings.append(f"口径一事件在线核查降级({cut}): {ev_sum.get('status_label', '部分或全部离线')}")
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                checks["ledger_sync_json"] = False
+                checks["replay_consistent"] = False
+                alerts.append(f"口径一 ledger_sync.json 解析失败({ls_p}): {exc}")
         else:
             checks["ledger_sync_json"] = False
             checks["replay_consistent"] = False
@@ -257,7 +298,7 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
         elif not checks.get("replay_consistent"):
             alerts.append(f"口径一逐日回放校验发现不一致！详见 {ls_p}")
 
-    # 2. Caliber 2 report & ledger check (incl. paper_nav gap alert linkage)
+    # 2. Caliber 2 report, ledger gap, sector warnings & acceptance gate check
     k2_html = k2_dir / "reports" / f"k2_order_{cut}.html"
     k2_json = k2_dir / "reports" / f"k2_order_{cut}.json"
     k2_sig = k2_dir / "ledger" / "k2_daily_signals.csv"
@@ -266,6 +307,8 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
         order_html=k2_html.is_file() and k2_html.stat().st_size > 500,
         signal_logged=False,
         no_nav_gap=True,
+        order_json_valid=True,
+        acceptance_gate_ok=True,
     )
     if k2_sig.is_file():
         with k2_sig.open("r", encoding="utf-8-sig", newline="") as f:
@@ -285,8 +328,16 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
             k2_obj = json.loads(k2_json.read_text(encoding="utf8"))
             for sw in (k2_obj.get("sector_warnings") or []):
                 alerts.append(f"口径二持仓台账告警: {sw}")
-        except Exception:
-            pass
+            for ka in (k2_obj.get("alerts") or []):
+                if "漏跑" not in ka and "持仓" not in ka:
+                    alerts.append(f"口径二运行告警: {ka}")
+            gate = k2_obj.get("acceptance_gate") or {}
+            if gate.get("status") == "FAIL_DEMOTE_TO_SHADOW":
+                k2_checks["acceptance_gate_ok"] = False
+                alerts.append(f"口径二触发验收门降级红线！{gate.get('verdict_text', '降级为影子观察')}")
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            k2_checks["order_json_valid"] = False
+            alerts.append(f"口径二执行单 JSON 解析失败({k2_json}): {exc}")
     k2_ok = all(k2_checks.values())
     if not k2_checks["order_html"]:
         alerts.append(f"口径二缺失当日执行单: {k2_html}")
@@ -297,24 +348,40 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
         caliber1=c1_info,
         caliber2=dict(ok=k2_ok, order_html=str(k2_html), checks=k2_checks),
         alerts=alerts,
+        warnings=warnings,
     )
 
 
 def run_monitor(cut: str, runs_dir: Path = RUNS_DIR, qfq_dir: Path = QFQ_DIR,
                 snap_dir: Path = SNAP_DIR, k2_dir: Path = K2_DIR,
-                logs_dir: Path = LOGS_DIR) -> dict[str, Any]:
+                logs_dir: Path = LOGS_DIR, min_qfq_symbols: int = 0) -> dict[str, Any]:
     logs_dir.mkdir(parents=True, exist_ok=True)
     qfq_res = run_qfq_drift_monitor(cut, qfq_dir=qfq_dir, snap_dir=snap_dir)
     rep_res = check_reports_health(cut, runs_dir=runs_dir, k2_dir=k2_dir)
 
     alerts = list(rep_res["alerts"])
+    warnings = list(rep_res.get("warnings") or [])
     if qfq_res["historical_drift_count"] > 0:
         syms = [d["sym"] for d in qfq_res["historical_drifts"][:5]]
         alerts.append(
-            f"复权因子历史漂移告警：{qfq_res['historical_drift_count']} 只股票历史复权比值被改写（示例: {', '.join(syms)}）"
+            f"复权因子历史漂移告警：{qfq_res['historical_drift_count']} 只股票历史复权比值/日期异常（示例: {', '.join(syms)}）"
         )
     if qfq_res["parse_errors"]:
         alerts.append(f"复权缓存解析失败 {len(qfq_res['parse_errors'])} 只")
+    if min_qfq_symbols > 0 and qfq_res["total_symbols"] < min_qfq_symbols:
+        alerts.append(f"复权缓存覆盖不足：当前仅 {qfq_res['total_symbols']} 只（下限 {min_qfq_symbols} 只）")
+    if qfq_res["prev_symbols"] > 0:
+        miss_lim = max(5, int(0.05 * qfq_res["prev_symbols"]))
+        if qfq_res["missing_symbols"] > miss_lim:
+            alerts.append(
+                f"复权缓存异常丢失：{qfq_res['missing_symbols']} 只股票从缓存消失（占前日 {qfq_res['missing_symbols']/qfq_res['prev_symbols']*100:.1f}%）"
+            )
+    if qfq_res["total_symbols"] >= 50:
+        stale_lim = max(10, int(0.10 * qfq_res["total_symbols"]))
+        if qfq_res["stale_cut_count"] > stale_lim:
+            alerts.append(
+                f"复权缓存大量过期：{qfq_res['stale_cut_count']}/{qfq_res['total_symbols']} 只因子截止日早于 {cut}"
+            )
 
     healthy = len(alerts) == 0
     report = dict(
@@ -322,6 +389,7 @@ def run_monitor(cut: str, runs_dir: Path = RUNS_DIR, qfq_dir: Path = QFQ_DIR,
         checked_at=datetime.now(_CST).isoformat(timespec="seconds"),
         healthy=healthy,
         alerts=alerts,
+        warnings=warnings,
         qfq_drift=qfq_res,
         reports=rep_res,
     )
@@ -347,7 +415,8 @@ def run_monitor(cut: str, runs_dir: Path = RUNS_DIR, qfq_dir: Path = QFQ_DIR,
         f"{report['checked_at']} cut={cut} healthy={healthy} "
         f"c1_ok={rep_res['caliber1']['ok']} k2_ok={rep_res['caliber2']['ok']} "
         f"qfq_syms={qfq_res['total_symbols']} new_exdiv={qfq_res['new_exdiv_count']} "
-        f"qfq_drift={qfq_res['historical_drift_count']} alerts={len(alerts)}\n"
+        f"qfq_drift={qfq_res['historical_drift_count']} qfq_miss={qfq_res['missing_symbols']} "
+        f"qfq_stale={qfq_res['stale_cut_count']} alerts={len(alerts)} warnings={len(warnings)}\n"
     )
     with (logs_dir / "ops_health.log").open("a", encoding="utf8") as f:
         f.write(hb)
@@ -355,20 +424,24 @@ def run_monitor(cut: str, runs_dir: Path = RUNS_DIR, qfq_dir: Path = QFQ_DIR,
 
 
 def main():
-    ap = argparse.ArgumentParser(description="复权因子历史漂移快照 + 双口径当日报告缺失告警")
+    ap = argparse.ArgumentParser(description="复权因子历史漂移快照 + 双口径当日报告缺失与验收告警")
     ap.add_argument("--cut", default=None, help="目标交易日 YYYY-MM-DD（默认读 kdata 日历）")
+    ap.add_argument("--min-qfq", type=int, default=4000, help="复权缓存最少覆盖只数下限（默认 4000）")
     ap.add_argument("--strict", action="store_true", help="有告警时返回非零退出码")
     args = ap.parse_args()
 
     cut = args.cut or detect_target_cut()
-    rep = run_monitor(cut)
+    rep = run_monitor(cut, min_qfq_symbols=args.min_qfq)
     qd = rep["qfq_drift"]
     print(
         f"[ops_monitor] cut={cut} healthy={rep['healthy']} | "
         f"口径一={rep['reports']['caliber1']['ok']} | 口径二={rep['reports']['caliber2']['ok']} | "
-        f"QFQ快照={qd['total_symbols']}只 (新除权={qd['new_exdiv_count']}, 历史漂移={qd['historical_drift_count']})",
+        f"QFQ快照={qd['total_symbols']}只 (新除权={qd['new_exdiv_count']}, 历史漂移={qd['historical_drift_count']}, "
+        f"丢失={qd['missing_symbols']}, 过期={qd['stale_cut_count']})",
         flush=True,
     )
+    for w in rep.get("warnings") or []:
+        print(f"[WARN] {w}", flush=True)
     if not rep["healthy"]:
         print("!" * 76, flush=True)
         for a in rep["alerts"]:

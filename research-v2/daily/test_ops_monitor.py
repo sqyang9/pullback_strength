@@ -59,6 +59,65 @@ class TestOpsMonitor(unittest.TestCase):
             self.assertEqual(d2["historical_drift_count"], 1)
             self.assertEqual(d2["historical_drifts"][0]["sym"], "sz000001")
 
+    def test_qfq_back_insert_single_row_rewrite_wipe_and_mass_loss_caught(self):
+        """Close all previously missed QFQ blind spots: back-insert, n=1 rewrite, wiped rows, cache drop."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            qfq, snaps = root / "qfq", root / "snaps"
+
+            # Day 1: 10 symbols (3 special edge cases + 7 normal)
+            self._write_qfq(qfq, "sh600001", [{"d": "2025-06-01", "f": "1.0000"}, {"d": "2024-06-01", "f": "1.1000"}])
+            self._write_qfq(qfq, "sh600002", [{"d": "2025-06-01", "f": "1.0000"}])  # single-row stock!
+            self._write_qfq(qfq, "sh600003", [{"d": "2025-06-01", "f": "1.0000"}, {"d": "2024-06-01", "f": "1.2000"}])
+            for i in range(4, 11):
+                self._write_qfq(qfq, f"sh6000{i:02d}", [{"d": "2025-06-01", "f": "1.0000"}])
+            OM.run_qfq_drift_monitor("2026-12-24", qfq_dir=qfq, snap_dir=snaps)
+
+            # Day 2:
+            # 1) sh600001 BACK-INSERTS an older 2022-06-01 split!
+            self._write_qfq(qfq, "sh600001", [
+                {"d": "2025-06-01", "f": "1.0000"}, {"d": "2024-06-01", "f": "1.1000"}, {"d": "2022-06-01", "f": "1.5000"},
+            ])
+            # 2) sh600002 (n=1) rewrites its sole row's factor from 1.0000 -> 1.2500!
+            self._write_qfq(qfq, "sh600002", [{"d": "2025-06-01", "f": "1.2500"}])
+            # 3) sh600003 factor history wiped to empty []!
+            self._write_qfq(qfq, "sh600003", [])
+            # 4) Delete 6 normal symbols (>50% missing!)
+            for i in range(5, 11):
+                (qfq / f"sh6000{i:02d}.json").unlink()
+
+            d2 = OM.run_qfq_drift_monitor("2026-12-25", qfq_dir=qfq, snap_dir=snaps)
+            drift_syms = {x["sym"] for x in d2["historical_drifts"]}
+            self.assertEqual(drift_syms, {"sh600001", "sh600002", "sh600003"})
+            self.assertEqual(d2["missing_symbols"], 6)
+
+    def test_k2_acceptance_gate_fail_and_corrupt_json_trigger_ops_alert(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            runs, qfq, snaps, k2, logs = root / "runs", root / "qfq", root / "snaps", root / "k2", root / "logs"
+            rdir = runs / "2026-12-25_20261225_160000"
+            rdir.mkdir(parents=True)
+            qfq.mkdir()
+            (rdir / "report.html").write_text("<html>" + "x" * 1200 + "data:image/png PSF_V2_HTML_START LEDGER_AUDIT_HTML_START</html>", encoding="utf8")
+            (rdir / "ledger_sync.json").write_text(json.dumps({"replay": {"consistent": True}}), encoding="utf8")
+            (k2 / "reports").mkdir(parents=True)
+            (k2 / "ledger").mkdir(parents=True)
+            (k2 / "reports" / "k2_order_2026-12-25.html").write_text("<html>" + "y" * 600 + "</html>", encoding="utf8")
+            (k2 / "ledger" / "k2_daily_signals.csv").write_text("signal_date,w_core\n2026-12-25,0.333\n", encoding="utf8")
+            # Gate FAIL_DEMOTE_TO_SHADOW -> must alert!
+            (k2 / "reports" / "k2_order_2026-12-25.json").write_text(json.dumps({
+                "acceptance_gate": {"status": "FAIL_DEMOTE_TO_SHADOW", "verdict_text": "降级为影子观察"}
+            }), encoding="utf8")
+            r1 = OM.run_monitor("2026-12-25", runs_dir=runs, qfq_dir=qfq, snap_dir=snaps, k2_dir=k2, logs_dir=logs)
+            self.assertFalse(r1["healthy"])
+            self.assertTrue(any("验收门降级" in a for a in r1["alerts"]))
+
+            # Corrupt JSON -> must NOT silently pass!
+            (k2 / "reports" / "k2_order_2026-12-25.json").write_text("{corrupt", encoding="utf8")
+            r2 = OM.run_monitor("2026-12-25", runs_dir=runs, qfq_dir=qfq, snap_dir=snaps, k2_dir=k2, logs_dir=logs)
+            self.assertFalse(r2["healthy"])
+            self.assertTrue(any("JSON 解析失败" in a for a in r2["alerts"]))
+
     def test_missing_report_creates_and_clears_alert_file(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

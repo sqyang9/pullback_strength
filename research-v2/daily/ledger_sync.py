@@ -139,7 +139,8 @@ def next_trading_day(signal_date: str, kdata_dir: Path = KDATA,
         if cal_p.is_file():
             try:
                 dates = [str(d)[:10] for d in json.loads(cal_p.read_text(encoding="utf8")).get("dates", [])]
-            except Exception:
+            except (OSError, json.JSONDecodeError, TypeError) as exc:
+                print(f"[WARN] 读取交易日历失败({cal_p}): {exc}", file=sys.stderr, flush=True)
                 dates = []
     after = [d for d in sorted(set(dates)) if d > s]
     if after:
@@ -719,7 +720,9 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
     gap_alert = str(summary.get("gap_alert", "") or "")
 
     ev_items = summary.get("event_risks") or []
+    ev_sum = summary.get("event_risk_summary") or ER.summarize_event_check(ev_items)
     ev_warn = [x for x in ev_items if x["flags"]]
+    ev_status_label = ev_sum.get("status_label", "未知")
     md_lines = [
         "---",
         "",
@@ -730,9 +733,13 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
         f"- **可执行账（`quiz/executable_ledger.csv`）**：新判 T+1 **{summary['exec_added']}** 笔（其中漏跑日真实T+1补判 {summary.get('exec_backfilled', 0)}，待核验 {summary['exec_verify']}，仍待判 {summary['pending_after']} 笔）",
         f"- **前瞻四组表与决策时间戳审计（`quiz/forward_record.csv` + `decision_log.csv`）**：新增待填 **{summary['forward_added']}** 笔（累计 {summary['forward_total']} 笔）| 有效盘前/盘中决策 **{da.get('valid_alpha', 0)}** 笔 / 待填未过期 **{da.get('pending_open', 0)}** 笔 / 过期未填 **{da.get('pending_expired', 0)}** 笔 / 剔除污染 **{da.get('quarantined', 0)}** 笔 | 哈希链：**{'完整' if da.get('integrity_ok', True) else '⚠️ 异常'}**",
         f"- **逐日回放校验（比对 `{summary['prev_cut'] or '无前日'}`）**：**{rep_badge}**（共同 {rep['common']} 笔，昨日有今日无 {len(rep['only_in_yesterday'])}，今日多出 {len(rep['only_in_today'])}，字段差异 {len(rep['field_differences'])}）",
-        f"- **事件 / ST 风险扫描**：共检查候选 **{len(ev_items)}** 只，触发风险/注意提示 **{len(ev_warn)}** 只（只作提示，不改冻结名单）",
+        f"- **事件 / ST 风险扫描**：核查状态 **{ev_status_label}** | 共检查候选 **{len(ev_items)}** 只，触发风险/注意提示 **{len(ev_warn)}** 只（只作提示，不改冻结名单）",
         "- **记录主观决策（强制带系统时间戳与哈希链）**：`python -X utf8 -B research-v2/daily/record_decision.py --list`",
     ]
+    if ev_sum.get("degraded"):
+        md_lines.append(
+            f"- **⚠️ 事件在线核查降级提示**：{ev_status_label}（未完整联网核查的标的不能视为“已排除解禁/减持公告风险”，请人工复核）"
+        )
     if gap_days > 0 or gap_alert:
         md_lines.append(f"- **⚠️ 漏跑缺口告警**：{gap_alert}")
     if not da.get("integrity_ok", True):
@@ -740,12 +747,19 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
         md_lines.append(f"- **⚠️ 决策账本完整性告警**：{'；'.join(errs[:5])}")
 
     if ev_warn:
-        md_lines += ["", "| 代码 | 名称 | 形态 | 风险等级 | 风险提示（解禁/减持/业绩雷/ST/低流动性） |", "|---|---|---|---|---|"]
+        md_lines += ["", "| 代码 | 名称 | 形态 | 核查状态 | 风险等级 | 风险提示（解禁/减持/业绩雷/ST/低流动性） |", "|---|---|---|---|---|---|"]
         for x in ev_warn:
-            md_lines.append(f"| `{x['sym']}` | {x['name']} | {x.get('form','')} | **{x['risk_level']}** | {'；'.join(x['flags'])} |")
+            md_lines.append(
+                f"| `{x['sym']}` | {x['name']} | {x.get('form','')} | {x.get('online_status','未知')} | **{x['risk_level']}** | {'；'.join(x['flags'])} |"
+            )
     md_block = "\n".join(md_lines)
 
     warn_banners = []
+    if ev_sum.get("degraded"):
+        warn_banners.append(
+            f"<div style='margin:6px 0;padding:8px 10px;background:#fffbeb;border-left:4px solid #d97706;color:#92400e;'>"
+            f"<b>⚠️ 事件在线核查未完整完成：</b>{html.escape(ev_status_label)}（离线/失败标的的解禁与减持公告尚未核查，请勿误判为干净）</div>"
+        )
     if gap_days > 0 or gap_alert:
         warn_banners.append(f"<div style='margin:6px 0;padding:8px 10px;background:#fef2f2;border-left:4px solid #dc2626;color:#991b1b;'><b>⚠️ 漏跑缺口告警：</b>{html.escape(gap_alert)}</div>")
     if not da.get("integrity_ok", True):
@@ -757,6 +771,7 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
         erows = "".join(
             f"<tr><td style='padding:4px 8px;border-bottom:1px solid #e2e8f0;'><code>{html.escape(x['sym'])}</code> {html.escape(x['name'])}</td>"
             f"<td style='padding:4px 8px;border-bottom:1px solid #e2e8f0;'>{html.escape(str(x.get('form','')))}</td>"
+            f"<td style='padding:4px 8px;border-bottom:1px solid #e2e8f0;'>{html.escape(str(x.get('online_status','未知')))}</td>"
             f"<td style='padding:4px 8px;border-bottom:1px solid #e2e8f0;font-weight:700;color:{'#b91c1c' if x['risk_level']=='高风险' else '#b45309'};'>{html.escape(x['risk_level'])}</td>"
             f"<td style='padding:4px 8px;border-bottom:1px solid #e2e8f0;'>{html.escape('；'.join(x['flags']))}</td></tr>"
             for x in ev_warn
@@ -764,7 +779,8 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
         ev_html = (
             "<table style='width:100%;border-collapse:collapse;margin-top:8px;font-size:12px;'>"
             "<thead><tr style='background:#f1f5f9;'><th style='text-align:left;padding:4px 8px;'>标的</th>"
-            "<th style='text-align:left;padding:4px 8px;'>形态</th><th style='text-align:left;padding:4px 8px;'>等级</th>"
+            "<th style='text-align:left;padding:4px 8px;'>形态</th><th style='text-align:left;padding:4px 8px;'>核查状态</th>"
+            "<th style='text-align:left;padding:4px 8px;'>等级</th>"
             "<th style='text-align:left;padding:4px 8px;'>风险提示（只读，不改定义）</th></tr></thead>"
             f"<tbody>{erows}</tbody></table>"
         )
@@ -772,11 +788,14 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
     da_badge = "完整" if da.get("integrity_ok", True) else "⚠️ 异常"
     da_bg = "#dcfce7" if da.get("integrity_ok", True) else "#fee2e2"
     da_col = "#166534" if da.get("integrity_ok", True) else "#b91c1c"
+    ev_bg = "#fef3c7" if ev_sum.get("degraded") else "#dcfce7"
+    ev_col = "#92400e" if ev_sum.get("degraded") else "#166534"
     html_block = f"""<div style="margin:18px 0;padding:14px 18px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;font-family:'Microsoft YaHei',sans-serif;font-size:13px;line-height:1.6;">
   <div style="font-weight:700;font-size:15px;margin-bottom:8px;color:#0f172a;">
     前瞻三本账同步、决策时间戳审计与事件/ST风险提示（冻结定义未改）
     <span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;font-size:12px;background:{rep_bg};color:{rep_color};">回放：{html.escape(rep_badge)}</span>
     <span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:12px;background:{da_bg};color:{da_col};">决策哈希链：{da_badge}</span>
+    <span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:12px;background:{ev_bg};color:{ev_col};">事件核查：{html.escape(ev_status_label)}</span>
   </div>
   {''.join(warn_banners)}
   <div>截止日 <code>{html.escape(summary['cut'])}</code> · <code>signals.py</code> 哈希 <code>{html.escape(summary['definition_hash'][:16])}</code></div>
@@ -784,7 +803,7 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
   <div>• 可执行账（<code>quiz/executable_ledger.csv</code>）：新判 T+1 <b>{summary['exec_added']}</b> 笔（补判漏跑日 {summary.get('exec_backfilled', 0)}，待核验 {summary['exec_verify']}，仍待判 {summary['pending_after']} 笔）</div>
   <div>• 四组前瞻表（<code>quiz/forward_record.csv</code>）：新增待填 <b>{summary['forward_added']}</b> 笔（累计 {summary['forward_total']}） · 有效盘前/盘中决策 <b>{da.get('valid_alpha', 0)}</b> · 待填未过期 <b>{da.get('pending_open', 0)}</b> · 过期未填 <b>{da.get('pending_expired', 0)}</b> · 剔除污染 <b>{da.get('quarantined', 0)}</b></div>
   <div>• 昨日回放（<code>{html.escape(str(summary['prev_cut'] or '无前日'))}</code>）：共同 {rep['common']} / 昨日有今日无 {len(rep['only_in_yesterday'])} / 今日多出 {len(rep['only_in_today'])} / 字段差异 {len(rep['field_differences'])}</div>
-  <div>• 事件/ST风险核查：检查近期候选 <b>{len(ev_items)}</b> 只，触发提示 <b>{len(ev_warn)}</b> 只（限售解禁/减持/业绩雷/ST/低流动性）</div>
+  <div>• 事件/ST风险核查：<b>{html.escape(ev_status_label)}</b> · 检查近期候选 <b>{len(ev_items)}</b> 只，触发提示 <b>{len(ev_warn)}</b> 只（限售解禁/减持/业绩雷/ST/低流动性）</div>
   <div style="margin-top:6px;font-size:12px;color:#475569;">决策登记命令（强制打系统时间戳并写入防篡改 <code>decision_log.csv</code>）：<code>python -X utf8 -B research-v2/daily/record_decision.py --list</code></div>
   {ev_html}
 </div>"""
@@ -979,7 +998,8 @@ def sync_run(run_dir: Path, bars_dir: Path | None = None,
     for key, flab in [("platform_sig", "平台"), ("vcp_sig", "VCP"), ("trough_sig", "trough")]:
         for r in scan_res.get(key) or []:
             cand_for_ev.append(dict(sym=r["sym"], name=r.get("name", ""), form=flab))
-    event_risks = ER.batch_check_candidates(cand_for_ev, cut=cut, online=check_online)
+    event_risks = ER.batch_check_candidates(cand_for_ev, cut=cut, online=check_online, kdata_dir=kdata_dir)
+    event_risk_summary = ER.summarize_event_check(event_risks)
 
     summary = dict(
         cut=cut,
@@ -1004,6 +1024,7 @@ def sync_run(run_dir: Path, bars_dir: Path | None = None,
         gap_alert=gap_alert,
         decision_audit=decision_audit,
         replay=replay,
+        event_risk_summary=event_risk_summary,
         event_risks=event_risks,
     )
     (run_dir / "ledger_sync.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf8")

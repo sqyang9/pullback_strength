@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""50 笔主观盲测题库与交互式打分器生成器（基于本地 kdata + qfq 缓存，零未来函数）。
+"""50 笔主观盲测题库与真盲测打分器生成器（零答案明文泄漏版）。
 
-相比旧版 10 笔静态脚本的升级：
-  1. 样本量从 10 笔扩至 50 笔（2017 年后优先：20 平台均衡 + 15 VCP 严格 + 15 trough 长底部），
-     并自动避开旧版 answers.json 已看过的 10 笔；
-  2. 彻底适配本地 Windows 路径（kdata/parquet/day/none + research-v2/local_runs/qfq + 自动中文字体）；
-  3. 每张图严格盲看：仅画确认日及之前 120 根 K 线 + MA20/MA60 + 确认价/失效位，隐去股票名、代码、真实日期；
-  4. 生成独立交互网页 blind50_trainer.html：
-     - 支持逐题标记「买 / 不买 / 观察」+ 必选「理由标签」+ 快捷键（1/2/3/←/→）+ 浏览器自动存档；
-     - 完成后一键「揭晓并统计主观价值」，直接对比：
-       * 选中（买）vs 放弃（不买）vs 系统全选（50笔基准）的平均 R、胜率、先摸+10% 比例；
-       * 按理由标签拆分每类直觉的真实有效性（帮你留下有效直觉、砍掉反向直觉）；
-       * 按三形态分别拆解主观加分还是减分；
-     - 支持一键导出盲测记录 CSV。
+安全与防偷看设计：
+  1. blind50_trainer.html 内 **零答案数据**（无 Base64 答案、无代码/名称/日期/R/结局），
+     即使打开浏览器开发者工具或查看源码也无法偷看任何一题结果；
+  2. 答案经 PBKDF2-HMAC-SHA256 + SHA256-CTR + HMAC-SHA256 加密封存于本地忽略目录
+     `blind50/.answers50_sealed.json`（不入 GitHub，不留明文 answers50.json）；
+  3. 用户在网页端独立完成 50 题（强制带每题时间戳与理由标签）→ 导出纯决策 CSV
+     → 运行 `grade_blind50.py --decisions <csv>`（默认拒绝未满 50 题提前揭晓）解封评分。
 
 用法：
-  python -X utf8 -B research-v2/quiz/blind/make_blind50.py [--seed 20261226]
+  python -X utf8 -B research-v2/quiz/blind/make_blind50.py [--seed 20261226] [--no-charts] [--passphrase <pwd>]
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
+import hmac
 import json
+import secrets
 import sys
 from pathlib import Path
+from typing import Any
 
 import matplotlib
 matplotlib.use("Agg")
@@ -42,20 +41,69 @@ if str(PSF) not in sys.path:
 import local_data as LD  # noqa: E402
 
 OUT_IMG_DIR = HERE / "blind50"
-ANSWERS_OUT = HERE / "answers50.json"
+SEALED_ANS_OUT = OUT_IMG_DIR / ".answers50_sealed.json"
+SEAL_KEY_FILE = OUT_IMG_DIR / ".seal_key"
+LEGACY_PLAIN_ANS = HERE / "answers50.json"
 TRAINER_HTML = HERE / "blind50_trainer.html"
 DETAIL_CSV = RV2 / "results" / "signal_reference_v2_detail.csv"
 OLD_ANSWERS = HERE / "answers.json"
+
+PBKDF2_ITERS = 200_000
+
+
+def _keystream(enc_key: bytes, nonce: bytes, length: int) -> bytes:
+    out = bytearray()
+    ctr = 0
+    while len(out) < length:
+        out.extend(hashlib.sha256(enc_key + nonce + ctr.to_bytes(4, "big")).digest())
+        ctr += 1
+    return bytes(out[:length])
+
+
+def seal_answers_payload(payload: dict[str, Any], passphrase: str) -> dict[str, Any]:
+    """Encrypt & HMAC-authenticate JSON answer payload using pure Python stdlib crypto."""
+    salt = secrets.token_bytes(16)
+    nonce = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, PBKDF2_ITERS, dklen=64)
+    enc_key, mac_key = dk[:32], dk[32:]
+    pt = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ks = _keystream(enc_key, nonce, len(pt))
+    ct = bytes(a ^ b for a, b in zip(pt, ks))
+    tag = hmac.new(mac_key, salt + nonce + ct, hashlib.sha256).hexdigest()
+    return dict(
+        version=2,
+        cipher="PBKDF2-HMAC-SHA256+SHA256-CTR+HMAC-SHA256",
+        iterations=PBKDF2_ITERS,
+        seed=payload.get("seed"),
+        n=payload.get("n"),
+        salt_b64=base64.b64encode(salt).decode("ascii"),
+        nonce_b64=base64.b64encode(nonce).decode("ascii"),
+        ciphertext_b64=base64.b64encode(ct).decode("ascii"),
+        hmac_sha256=tag,
+    )
+
+
+def unseal_answers_payload(sealed: dict[str, Any], passphrase: str) -> dict[str, Any]:
+    """Verify HMAC tag and decrypt sealed answer payload (raises ValueError on wrong key/tamper)."""
+    salt = base64.b64decode(sealed["salt_b64"])
+    nonce = base64.b64decode(sealed["nonce_b64"])
+    ct = base64.b64decode(sealed["ciphertext_b64"])
+    iters = int(sealed.get("iterations", PBKDF2_ITERS))
+    dk = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, iters, dklen=64)
+    enc_key, mac_key = dk[:32], dk[32:]
+    expected_tag = hmac.new(mac_key, salt + nonce + ct, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected_tag, str(sealed.get("hmac_sha256", ""))):
+        raise ValueError("答案封包口令错误或封包已被篡改（HMAC 校验失败）")
+    ks = _keystream(enc_key, nonce, len(ct))
+    pt = bytes(a ^ b for a, b in zip(ct, ks))
+    return json.loads(pt.decode("utf-8"))
 
 
 def load_old_seen_keys() -> set[tuple[str, str]]:
     if not OLD_ANSWERS.is_file():
         return set()
-    try:
-        obj = json.loads(OLD_ANSWERS.read_text(encoding="utf8"))
-        return {(c["sym"], str(c["signal_date"])[:10]) for c in obj.get("cases", [])}
-    except Exception:
-        return set()
+    obj = json.loads(OLD_ANSWERS.read_text(encoding="utf8"))
+    return {(c["sym"], str(c["signal_date"])[:10]) for c in obj.get("cases", [])}
 
 
 def render_case_chart(df: pd.DataFrame, end_idx: int, row: Any, case_num: int, out_path: Path) -> None:
@@ -66,7 +114,6 @@ def render_case_chart(df: pd.DataFrame, end_idx: int, row: Any, case_num: int, o
     c = win["close"].values.astype(float)
     v = win["volume"].values.astype(float)
 
-    # Normalize prices to confirmation-day close = 100.0 so absolute price cannot leak stock identity!
     scale = 100.0 / c[-1]
     o_s, h_s, l_s, c_s = o * scale, h * scale, l * scale, c * scale
     stop_s = 100.0 * (1.0 - float(row.stop_width))
@@ -105,24 +152,22 @@ def render_case_chart(df: pd.DataFrame, end_idx: int, row: Any, case_num: int, o
     axv.set_xticks(ticks)
     axv.set_xticklabels([f"T-{119-t}" if t < 119 else "T" for t in ticks], fontsize=8.5)
     axv.set_xlabel("距确认日交易日（右侧不显示任何未来K线）", fontsize=9)
-    fig.tight_layout()
+    fig.subplots_adjust(left=0.07, right=0.98, top=0.92, bottom=0.09)
     fig.savefig(out_path, dpi=125)
     plt.close(fig)
 
 
-def build_trainer_html(cases: list[dict], seed: int) -> str:
-    # Public metadata visible during blind test (NO sym, NO name, NO date, NO outcome!)
+def build_trainer_html(cases: list[dict[str, Any]], seed: int) -> str:
+    """Build strictly ZERO-ANSWER blind trainer HTML (impossible to peek via source or DevTools)."""
     pub_cases = [
         dict(case=c["case"], img=f"blind50/case{c['case']:02d}.png", form=c["form"],
              stop_width_pct=c["stop_width_pct"], rs_dd60_pct=c["rs_dd60_pct"])
         for c in cases
     ]
-    # Obfuscated answers (decoded ONLY when user clicks Reveal)
-    ans_b64 = base64.b64encode(json.dumps(cases, ensure_ascii=False).encode("utf-8")).decode("ascii")
     pub_json = json.dumps(pub_cases, ensure_ascii=False)
 
     return f"""<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>50 笔主观盲测训练器 · Seed {seed}</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>50 笔主观真盲测训练器 · Seed {seed}</title>
 <style>
   * {{ box-sizing:border-box; }}
   body {{ font-family:"Microsoft YaHei",-apple-system,sans-serif; background:#f8fafc; color:#0f172a; margin:0; padding:18px; }}
@@ -149,23 +194,16 @@ def build_trainer_html(cases: list[dict], seed: int) -> str:
   .dot.buy {{ background:#bbf7d0; color:#14532d; }}
   .dot.skip {{ background:#fecaca; color:#7f1d1d; }}
   .dot.watch {{ background:#fde68a; color:#78350f; }}
-  table {{ width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }}
-  th, td {{ padding:7px 9px; border-bottom:1px solid #e2e8f0; text-align:left; }}
-  th {{ background:#f1f5f9; }}
-  .num {{ text-align:right; font-variant-numeric:tabular-nums; }}
-  .pos {{ color:#15803d; font-weight:700; }}
-  .neg {{ color:#b91c1c; font-weight:700; }}
-  .hidden {{ display:none; }}
-  .hint {{ font-size:12px; color:#64748b; margin-top:8px; }}
+  .hint {{ font-size:12px; color:#475569; margin-top:10px; background:#f8fafc; padding:10px 12px; border-radius:6px; line-height:1.6; }}
+  code {{ background:#e2e8f0; padding:1px 5px; border-radius:4px; font-size:12px; }}
 </style></head><body><div class="wrap">
   <div class="top">
     <div>
-      <h1>三形态 50 笔主观盲测训练器（Seed {seed} · 2017后全新样本）</h1>
+      <h1>三形态 50 笔主观真盲测训练器（Seed {seed} · 网页零答案防偷看版）</h1>
       <div class="progress" id="prog">已完成 0 / 50 笔 · 快捷键：1=买 2=不买 3=观察，←/→ 切题</div>
     </div>
     <div style="display:flex;gap:8px;">
-      <button onclick="exportCSV()">导出记录CSV</button>
-      <button class="primary" onclick="revealAll()">揭晓并评估主观价值</button>
+      <button class="primary" onclick="exportDecisionsCSV()">完成并导出决策CSV（去评分）</button>
       <button onclick="resetAll()">清空重做</button>
     </div>
   </div>
@@ -187,25 +225,21 @@ def build_trainer_html(cases: list[dict], seed: int) -> str:
       <input id="noteInp" placeholder="可选简短备注..." style="flex:1;min-width:160px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;" oninput="setNote(this.value)">
     </div>
     <div class="tags" id="tagBar">
-      <span style="font-size:13px;color:#475569;">理由标签（建议必选，用于统计哪类直觉有效）：</span>
+      <span style="font-size:13px;color:#475569;">理由标签（必选，用于评分时归因哪类直觉有效）：</span>
     </div>
     <div class="grid-nav" id="navGrid"></div>
-    <div class="hint">价格已按确认日收盘归一化为 100，完全隐藏代码、名称和日期；浏览器自动存档，随时可中断续做。</div>
-  </div>
-
-  <div class="card hidden" id="resultBox">
-    <h2 style="margin-top:0;">主观挑选价值评估报告（已揭晓）</h2>
-    <div id="summaryTables"></div>
-    <h3>逐笔揭晓明细</h3>
-    <div id="detailTable" style="max-height:520px;overflow:auto;"></div>
+    <div class="hint">
+      <b>真盲测防偷看机制</b>：本网页<b>不包含任何答案、股票代码、名称、日期或涨跌结局</b>（即使查看网页源码或 F12 也无答案可看）。答案已加密封存于本地 <code>blind50/.answers50_sealed.json</code>。<br>
+      做完 50 题后点击右上角「导出决策CSV」，然后在仓库根目录运行以下命令解封并生成评分报告：<br>
+      <code>python -X utf8 -B research-v2/quiz/blind/grade_blind50.py --decisions blind50_my_decisions_seed{seed}.csv</code>
+    </div>
   </div>
 </div>
 
 <script>
 const CASES = {pub_json};
-const ANS_B64 = "{ans_b64}";
 const TAGS = ["形态扎实","量能健康","底部/位置低","形态难看","量能凌乱","追高怕","止损太宽","均线压制","直觉跳过"];
-const STORE_KEY = "pullback_blind50_seed_{seed}";
+const STORE_KEY = "pullback_blind50_v2_seed_{seed}";
 let state = JSON.parse(localStorage.getItem(STORE_KEY) || "{{}}");
 let cur = 0;
 
@@ -226,15 +260,16 @@ function renderTags() {{
 
 function setField(k, v) {{
   const id = CASES[cur].case;
-  state[id] = Object.assign({{dec:"", tag:"", note:""}}, state[id] || {{}});
+  state[id] = Object.assign({{dec:"", tag:"", note:"", decided_at:""}}, state[id] || {{}});
   state[id][k] = v;
+  state[id].decided_at = new Date().toISOString();
   save();
   render();
 }}
 function setDec(d) {{ setField("dec", d); }}
 function setNote(v) {{
   const id = CASES[cur].case;
-  state[id] = Object.assign({{dec:"", tag:"", note:""}}, state[id] || {{}});
+  state[id] = Object.assign({{dec:"", tag:"", note:"", decided_at:""}}, state[id] || {{}});
   state[id].note = v;
   save();
 }}
@@ -253,7 +288,8 @@ function render() {{
   renderTags();
 
   const done = Object.values(state).filter(x => x.dec).length;
-  document.getElementById("prog").textContent = `已完成 ${{done}} / ${{CASES.length}} 笔 · 快捷键：1=买 2=不买 3=观察，←/→ 切题`;
+  const tagged = Object.values(state).filter(x => x.dec && x.tag).length;
+  document.getElementById("prog").textContent = `已完成 ${{done}} / ${{CASES.length}} 笔（已选理由标签 ${{tagged}} 笔）· 快捷键：1=买 2=不买 3=观察，←/→ 切题`;
 
   const grid = document.getElementById("navGrid");
   grid.innerHTML = "";
@@ -267,91 +303,18 @@ function render() {{
   }});
 }}
 
-function decodeAnswers() {{
-  const bin = atob(ANS_B64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return JSON.parse(new TextDecoder("utf-8").decode(bytes));
-}}
-
-function statsOf(arr) {{
-  if (!arr.length) return {{n:0, avgR:0, medR:0, win:0, tp10:0}};
-  const rs = arr.map(x => x.r).sort((a,b)=>a-b);
-  const avgR = rs.reduce((a,b)=>a+b,0)/rs.length;
-  const medR = rs[Math.floor(rs.length/2)];
-  const win = arr.filter(x => x.r > 0).length / arr.length * 100;
-  const tp10 = arr.filter(x => x.outcome_60d === "先摸+10%").length / arr.length * 100;
-  return {{n:arr.length, avgR, medR, win, tp10}};
-}}
-
-function fmtR(v) {{
-  const cls = v > 0 ? "pos" : (v < 0 ? "neg" : "");
-  return `<span class="${{cls}}">${{v >= 0 ? "+" : ""}}${{v.toFixed(2)}}R</span>`;
-}}
-
-function revealAll() {{
+function exportDecisionsCSV() {{
   const done = Object.values(state).filter(x => x.dec).length;
-  if (done < CASES.length && !confirm(`目前只完成了 ${{done}}/${{CASES.length}} 笔，确定现在提前揭晓答案吗？`)) return;
-  const ans = decodeAnswers();
-  const rows = ans.map(a => Object.assign({{}}, a, state[a.case] || {{dec:"未填", tag:"未标", note:""}}));
-
-  const allS = statsOf(rows);
-  const buyS = statsOf(rows.filter(r => r.dec === "买"));
-  const skipS = statsOf(rows.filter(r => r.dec === "不买"));
-  const watchS = statsOf(rows.filter(r => r.dec === "观察"));
-  const alphaVsAll = buyS.n ? (buyS.avgR - allS.avgR) : 0;
-  const alphaVsSkip = (buyS.n && skipS.n) ? (buyS.avgR - skipS.avgR) : 0;
-
-  let html = `<p><b>核心结论（主观挑选是否加分）：</b>你选中「买」(${{buyS.n}}笔) 平均 ${{fmtR(buyS.avgR)}} vs 系统全选(50笔) ${{fmtR(allS.avgR)}} → <b>主观超额 ${{fmtR(alphaVsAll)}}</b>；选中 vs 放弃差值 <b>${{fmtR(alphaVsSkip)}}</b>。</p>`;
-  html += `<table><thead><tr><th>分组</th><th class='num'>笔数</th><th class='num'>平均R</th><th class='num'>中位R</th><th class='num'>R&gt;0胜率</th><th class='num'>先摸+10%</th></tr></thead><tbody>`;
-  [["系统全选（基准）", allS], ["人工选中（买）", buyS], ["人工放弃（不买）", skipS], ["人工观察", watchS]].forEach(([lb, st]) => {{
-    html += `<tr><td><b>${{lb}}</b></td><td class='num'>${{st.n}}</td><td class='num'>${{fmtR(st.avgR)}}</td><td class='num'>${{fmtR(st.medR)}}</td><td class='num'>${{st.win.toFixed(1)}}%</td><td class='num'>${{st.tp10.toFixed(1)}}%</td></tr>`;
-  }});
-  html += `</tbody></table>`;
-
-  // By reason tag
-  const tagSet = [...new Set(rows.map(r => r.tag || "未标"))];
-  html += `<h3>按理由标签统计（识别有效直觉 vs 反向直觉）</h3><table><thead><tr><th>理由标签</th><th class='num'>笔数</th><th class='num'>主要决策</th><th class='num'>实际平均R</th><th class='num'>先摸+10%</th></tr></thead><tbody>`;
-  tagSet.forEach(tg => {{
-    const sub = rows.filter(r => (r.tag || "未标") === tg);
-    const st = statsOf(sub);
-    const maj = ["买","不买","观察","未填"].sort((a,b)=>sub.filter(x=>x.dec===b).length - sub.filter(x=>x.dec===a).length)[0];
-    html += `<tr><td>${{tg}}</td><td class='num'>${{st.n}}</td><td class='num'>${{maj}}</td><td class='num'>${{fmtR(st.avgR)}}</td><td class='num'>${{st.tp10.toFixed(1)}}%</td></tr>`;
-  }});
-  html += `</tbody></table>`;
-
-  // By pattern
-  html += `<h3>按三形态拆解（买 vs 不买）</h3><table><thead><tr><th>形态</th><th class='num'>全选均R</th><th class='num'>买(笔/均R)</th><th class='num'>不买(笔/均R)</th></tr></thead><tbody>`;
-  ["平台均衡","VCP严格","trough长底部"].forEach(fm => {{
-    const sAll = statsOf(rows.filter(r => r.form === fm));
-    const sB = statsOf(rows.filter(r => r.form === fm && r.dec === "买"));
-    const sS = statsOf(rows.filter(r => r.form === fm && r.dec === "不买"));
-    html += `<tr><td>${{fm}}</td><td class='num'>${{fmtR(sAll.avgR)}} (${{sAll.n}})</td><td class='num'>${{sB.n}} / ${{fmtR(sB.avgR)}}</td><td class='num'>${{sS.n}} / ${{fmtR(sS.avgR)}}</td></tr>`;
-  }});
-  html += `</tbody></table>`;
-  document.getElementById("summaryTables").innerHTML = html;
-
-  let dt = `<table><thead><tr><th>#</th><th>形态</th><th>代码/名称</th><th>信号日</th><th>决策</th><th>标签</th><th class='num'>实际R</th><th>60日结局</th><th class='num'>MFE60</th><th class='num'>MAE60</th></tr></thead><tbody>`;
-  rows.forEach(r => {{
-    dt += `<tr><td>${{r.case}}</td><td>${{r.form}}</td><td>${{r.sym}} ${{r.name}}</td><td>${{r.signal_date}}</td><td><b>${{r.dec}}</b></td><td>${{r.tag||""}}</td><td class='num'>${{fmtR(r.r)}}</td><td>${{r.outcome_60d}}</td><td class='num'>+${{r.mfe60_pct}}%</td><td class='num'>${{r.mae60_pct}}%</td></tr>`;
-  }});
-  dt += `</tbody></table>`;
-  document.getElementById("detailTable").innerHTML = dt;
-  document.getElementById("resultBox").classList.remove("hidden");
-  document.getElementById("resultBox").scrollIntoView({{behavior:"smooth"}});
-}}
-
-function exportCSV() {{
-  const ans = decodeAnswers();
-  const lines = ["case,form,sym,name,signal_date,decision,reason_tag,note,r,outcome_60d,mfe60_pct,mae60_pct"];
-  ans.forEach(a => {{
-    const r = state[a.case] || {{dec:"", tag:"", note:""}};
-    lines.push([a.case,a.form,a.sym,a.name,a.signal_date,r.dec,r.tag,(r.note||"").replace(/,/g," "),a.r,a.outcome_60d,a.mfe60_pct,a.mae60_pct].join(","));
+  if (done < CASES.length && !confirm(`当前仅完成 ${{done}} / ${{CASES.length}} 笔（评分脚本默认要求满 50 笔才解封答案）。仍要导出当前进度吗？`)) return;
+  const lines = ["case,form,decision,reason_tag,note,decided_at"];
+  CASES.forEach(c => {{
+    const r = state[c.case] || {{dec:"", tag:"", note:"", decided_at:""}};
+    lines.push([c.case, c.form, r.dec, r.tag, (r.note||"").replace(/[,\\r\\n]+/g," "), r.decided_at || ""].join(","));
   }});
   const blob = new Blob(["\\uFEFF" + lines.join("\\n")], {{type:"text/csv;charset=utf-8;"}});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "blind50_decisions_seed{seed}.csv";
+  a.download = "blind50_my_decisions_seed{seed}.csv";
   a.click();
 }}
 
@@ -359,7 +322,6 @@ function resetAll() {{
   if (!confirm("确定清空全部 50 题记录重新作答？")) return;
   state = {{}};
   save();
-  document.getElementById("resultBox").classList.add("hidden");
   render();
 }}
 
@@ -378,8 +340,10 @@ render();
 
 
 def main():
-    ap = argparse.ArgumentParser(description="生成 50 笔主观盲测图与交互打分网页")
+    ap = argparse.ArgumentParser(description="生成 50 笔真盲测图、零答案网页与加密答案封包")
     ap.add_argument("--seed", type=int, default=20261226)
+    ap.add_argument("--no-charts", action="store_true", help="跳过重画已存在的 50 张 PNG，仅重建零答案 HTML 与加密答案封包")
+    ap.add_argument("--passphrase", default=None, help="自定义封包口令（缺省自动生成本地随机密钥存于 blind50/.seal_key）")
     args = ap.parse_args()
 
     LD.setup_cjk_font()
@@ -418,13 +382,14 @@ def main():
         if got < need:
             raise RuntimeError(f"{form} 可用样本不足: {got}/{need}")
 
-    # Shuffle order across all 50 cases
     order = rng.permutation(len(selected))
     answers = []
     for i, oi in enumerate(order, 1):
         row, end_idx = selected[int(oi)]
         df = df_cache[row["sym"]]
-        render_case_chart(df, end_idx, row, i, OUT_IMG_DIR / f"case{i:02d}.png")
+        img_path = OUT_IMG_DIR / f"case{i:02d}.png"
+        if not (args.no_charts and img_path.is_file()):
+            render_case_chart(df, end_idx, row, i, img_path)
         outcome = {"tp": "先摸+10%", "sl": "先摸止损", "neither": "60日内两者都未摸到"}.get(str(row["tp10_outcome"]), str(row["tp10_outcome"]))
         answers.append(dict(
             case=i, sym=row["sym"], name=names.get(row["sym"], "?"),
@@ -438,9 +403,25 @@ def main():
             close60_pct=round(float(row["close60"]) * 100, 1),
         ))
 
-    ANSWERS_OUT.write_text(json.dumps(dict(seed=args.seed, n=len(answers), cases=answers), ensure_ascii=False, indent=2), encoding="utf8")
+    if args.passphrase:
+        pwd = args.passphrase
+    else:
+        pwd = secrets.token_urlsafe(24)
+        SEAL_KEY_FILE.write_text(pwd, encoding="utf8")
+
+    sealed = seal_answers_payload(dict(seed=args.seed, n=len(answers), cases=answers), pwd)
+    SEALED_ANS_OUT.write_text(json.dumps(sealed, ensure_ascii=False, indent=2), encoding="utf8")
     TRAINER_HTML.write_text(build_trainer_html(answers, args.seed), encoding="utf8")
-    print(f"blind50 generated: {len(answers)} cases | images={OUT_IMG_DIR} | trainer={TRAINER_HTML}", flush=True)
+
+    # Remove legacy plaintext answers50.json if present so no plaintext leaks remain
+    if LEGACY_PLAIN_ANS.is_file():
+        LEGACY_PLAIN_ANS.unlink()
+
+    print(
+        f"blind50 generated (zero-plaintext): {len(answers)} cases | "
+        f"trainer={TRAINER_HTML} | sealed={SEALED_ANS_OUT}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
