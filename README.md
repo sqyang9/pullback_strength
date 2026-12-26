@@ -22,12 +22,17 @@
 | `audit_20261130/`、`audit_20261212/` | 审计脚本与报告 |
 | `stability_20261212/` | 稳定性检验阶段脚本、图表、结论摘要（数据文件不入库） |
 | `case_kline/` | 案例 K 线图 |
-| `logs/` | 运行日志（日志不入库） |
+| `research-v2/` | 口径一（主观参考 + 纪律框架）：冻结三形态 + 站稳跟随扫描、前瞻三本账接线（`ledger_sync.py`）、事件/ST 只读核查（`event_risk.py`）、复权漂移/缺报体检（`ops_monitor.py`）、50 笔盲测训练器（`quiz/blind/blind50_trainer.html`） |
+| `platform_stand_follow_20261225/` | 平台突破后站稳跟随形态研究与本地 `kdata` 复跑适配 |
+| `systematic_k2/` | 口径二（全定量可复用双引擎 `k2_v1.0`）：宏观广度 ETF 引擎 + 精选宽容站稳跟随个股引擎、每日指令卡生成与单测 |
+| `eval_20261225/` | 外部诊断实证验证包（ETF 基准、执行摩擦、优化压力测试、过拟合检验、口径二严格样本外架构验证） |
+| `logs/` | 运行日志与每日健康体检 JSON/告警文件（不入库） |
 
 ## 运行入口（Windows）
 
-- `run_all_after_close.cmd`：收盘后一键更新与盘前名单生成
-- `run_daily_watch.cmd`：仅运行复权因子校验与名单生成
+- 收盘后双击 `run_all_after_close.cmd`：串联执行 **5 步**——① `kdata` 更新 → ② 60 分钟核验 → ③ 口径一扫描、报告、前瞻三本账同步与事件/ST 核查（`research-v2/local_runs/<截止日>_<运行日期>_<时间>/report.html`）→ ④ 口径二双引擎每日指令卡（`systematic_k2/reports/k2_order_<截止日>.html`）→ ⑤ QFQ 复权漂移快照与缺报体检（`logs/ops_health_<截止日>.json`）。
+- `run_k2_daily.cmd`：仅单独运行口径二每日信号与指令卡。
+- `run_daily_watch.cmd`：仅用于单独复核老版 Word 名单。
 - `run_refetch_verify.cmd`：独立诊断入口（历史基准核对）
 
 运行时依赖本地行情库（`kdata` 等）与本机绝对路径；数据口径、目录约定详见 `RESEARCH_PLAN.md` 与各脚本头部说明。
