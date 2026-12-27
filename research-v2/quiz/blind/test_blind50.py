@@ -55,16 +55,38 @@ class TestBlind50Security(unittest.TestCase):
         html = MB.build_trainer_html(sample, 20261226)
         for secret in ("ANS_B64", "sh600777", "秘密测试股", "2024-12-02", "先摸止损"):
             self.assertNotIn(secret, html)
+        # Statistical power / MDE disclosure MUST be explicitly annotated!
+        self.assertIn("统计功效", html)
+        self.assertIn("MDE", html)
+        self.assertIn("粗筛", html)
 
-        # Also assert the actual generated trainer file on disk has zero plaintext answers!
+        # Also assert the actual generated trainer file on disk has zero plaintext answers + power note!
         if MB.TRAINER_HTML.is_file():
             disk_html = MB.TRAINER_HTML.read_text(encoding="utf8")
             self.assertNotIn("ANS_B64", disk_html)
             self.assertNotIn("outcome_60d", disk_html)
             self.assertIn("Seed 20261227", disk_html)  # rotated away from spoiled 20261226!
+            self.assertIn("统计功效", disk_html)
+            self.assertIn("MDE", disk_html)
             # All 50 anonymized charts must be present on disk (tracked in repo)
             self.assertEqual(len(list(MB.OUT_IMG_DIR.glob("case*.png"))), 50)
         self.assertFalse(MB.LEGACY_PLAIN_ANS.exists())
+
+    def test_power_profile_and_grade_significance(self):
+        pp = MB.compute_pool_power_profile([2.5, -1.0, -1.0, 4.0, -1.0, 1.5, -1.0, 0.2, 3.0, -1.0, 0.5, -1.0], n_cases=50)
+        self.assertGreater(pp["mde_r_1s"], 0.8)
+        self.assertGreater(pp["req_n_030r"], 200)
+        # Noisy 10v10 split with modest +0.3R diff must be marked statistically insignificant!
+        sig = GB.compute_grade_significance(
+            [2.0, -1.0, -1.0, 3.0, -1.0, 0.5, -1.0, 1.0, -1.0, 0.5],
+            [1.5, -1.0, -1.0, 2.5, -1.0, 0.2, -1.0, 1.0, -1.0, 0.3],
+            [2.0, -1.0, -1.0, 3.0, -1.0, 0.5, -1.0, 1.0, -1.0, 0.5,
+             1.5, -1.0, -1.0, 2.5, -1.0, 0.2, -1.0, 1.0, -1.0, 0.3],
+            n_perm=1000,
+        )
+        self.assertTrue(sig["testable"])
+        self.assertGreater(sig["p_perm_one_sided"], 0.10)
+        self.assertIn("统计不显著", sig["verdict"])
 
     def test_grader_refuses_incomplete_and_scores_complete(self):
         with tempfile.TemporaryDirectory() as td:

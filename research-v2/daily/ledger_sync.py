@@ -16,8 +16,9 @@
   4. T+1 可执行判定（quiz/executable_ledger.csv）：按真实交易日逐日判定 可执行/放弃/未成交/等待/取消/待核验
      （含中间除权精确折算与数据报错区分）；
   5. 四组前瞻记录表（quiz/forward_record.csv）与防篡改决策日志（quiz/decision_log.csv）：
-     - T 日收盘即建待填行（给足盘前 decision_deadline_open = T+1 09:30 与盘中截止 T+1 15:00），
+     - T 日收盘即建待填行（给足盘前 decision_deadline_open = T+1 09:25 集合竞价出价前 与盘中截止 T+1 15:00），
        T+1 收盘后仅回填客观行情字段（check_date/open_price/exec_status），永不覆盖已落锁主观决策；
+     - 仅严格盘前（≤ T+1 09:25）决策计入有效主观 Alpha；盘中（09:25~15:00）决策单列复盘、绝不混入主观 Alpha；
      - 通过 record_decision.py 落盘的决策强制带系统时钟 decision_at + SHA256 哈希链；
      - 每次同步自动审计 forward_record.csv + decision_log.csv，捕捉无时间戳手改、哈希不匹配、
        超时补填与过期未填，并在报告和 ops_monitor 显式告警。
@@ -91,7 +92,9 @@ SUBJ_FIELDS = [
     "止损位", "理由标签", "剩余股数", "备注",
 ]
 VALID_DECISIONS = {"买", "不买", "观察"}
-VALID_TIMINGS_FOR_ALPHA = {"盘前有效", "盘中有效"}
+TIMING_PRE_OPEN = "盘前有效"
+TIMING_INTRADAY = "盘中单列(不计主观Alpha)"
+VALID_TIMINGS_FOR_ALPHA = {TIMING_PRE_OPEN}
 
 _CST = timezone(timedelta(hours=8))
 
@@ -155,17 +158,21 @@ def next_trading_day(signal_date: str, kdata_dir: Path = KDATA,
 def decision_deadlines(signal_date: str, kdata_dir: Path = KDATA,
                        calendar_dates: list[str] | None = None,
                        known_check_date: str | None = None) -> tuple[str, str]:
-    """Return (deadline_open = T+1 09:30+08:00, deadline_close = T+1 15:00+08:00)."""
+    """Return (deadline_open = T+1 09:25+08:00 before call-auction open print, deadline_close = T+1 15:00+08:00)."""
     t1 = str(known_check_date)[:10] if (known_check_date and len(str(known_check_date)) >= 10) else next_trading_day(
         signal_date, kdata_dir=kdata_dir, calendar_dates=calendar_dates
     )
-    return f"{t1}T09:30:00+08:00", f"{t1}T15:00:00+08:00"
+    return f"{t1}T09:25:00+08:00", f"{t1}T15:00:00+08:00"
 
 
 def classify_decision_timing(decision_at_iso: str, deadline_open_iso: str,
                              deadline_close_iso: str, backfill_flag: str = "",
                              is_amend: bool = False) -> str:
-    """Classify whether a subjective decision is uncontaminated (pre-open/intraday) or quarantined."""
+    """Classify subjective decision timing: ONLY strictly pre-open (<= T+1 09:25) enters valid subjective Alpha.
+
+    Intraday decisions (09:25~15:00) have already seen the T+1 open price and/or intraday price action,
+    so they are segregated into `盘中单列(不计主观Alpha)` to prevent intraday lookahead contamination.
+    """
     if is_amend:
         return "改判(剔除主观Alpha)"
     dt = _parse_iso_dt(decision_at_iso)
@@ -178,8 +185,8 @@ def classify_decision_timing(decision_at_iso: str, deadline_open_iso: str,
     if backfill_flag:
         return "漏跑补录(剔除主观Alpha)"
     if dt <= d_open:
-        return "盘前有效"
-    return "盘中有效"
+        return TIMING_PRE_OPEN
+    return TIMING_INTRADAY
 
 
 def _ensure_csv_schema(path: Path, fields: list[str], defaults: dict[str, str] | None = None) -> None:
@@ -378,6 +385,7 @@ def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
 
     # 2. Audit & RECOMPUTE every row in forward_record.csv against decision_log + deadlines + sync_runs
     valid_alpha = 0
+    intraday_separate = 0
     quarantined = 0
     pending_open = 0
     pending_expired = 0
@@ -438,9 +446,16 @@ def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
             sdate, kdata_dir=kdata_dir, calendar_dates=calendar_dates,
             known_check_date=r.get("check_date") or None,
         )
-        # Signed deadline_close cannot be forged later than true T+1 (or actual check_date if suspended)
-        if d_close_cell[:10] > exp_close[:10]:
-            tampered.append(f"{k_str}: decision_deadline_close={d_close_cell} 晚于真实截止 {exp_close}（疑似放宽截止）")
+        d_open_dt = _parse_iso_dt(d_open_cell)
+        exp_open_dt = _parse_iso_dt(exp_open)
+        exp_close_dt = _parse_iso_dt(exp_close)
+        # Signed deadlines cannot be forged later than true T+1 09:25 / 15:00 (or actual check_date if suspended)
+        if d_open_dt is None or exp_open_dt is None or d_open_dt > exp_open_dt:
+            tampered.append(f"{k_str}: decision_deadline_open={d_open_cell} 晚于真实盘前截止 {exp_open}（疑似放宽盘前截止）")
+            quarantined += 1
+            continue
+        if d_close_dt is None or exp_close_dt is None or d_close_dt > exp_close_dt:
+            tampered.append(f"{k_str}: decision_deadline_close={d_close_cell} 晚于真实收盘截止 {exp_close}（疑似放宽截止）")
             quarantined += 1
             continue
 
@@ -458,6 +473,8 @@ def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
 
         if recomputed_timing in VALID_TIMINGS_FOR_ALPHA and not is_bf_truth:
             valid_alpha += 1
+        elif recomputed_timing == TIMING_INTRADAY and not is_bf_truth:
+            intraday_separate += 1
         else:
             quarantined += 1
 
@@ -465,6 +482,7 @@ def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
     return dict(
         total=len(fwd_rows),
         valid_alpha=valid_alpha,
+        intraday_separate=intraday_separate,
         quarantined=quarantined,
         pending_open=pending_open,
         pending_expired=pending_expired,
@@ -781,7 +799,7 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
         f"- 截止日：`{summary['cut']}` | `signals.py` 指纹：`{summary['definition_hash'][:16]}...`",
         f"- **原始信号账（`quiz/raw_signal_ledger.csv`）**：当日新入账 **{summary['raw_added']}** 笔（漏跑补录 {summary.get('raw_backfilled', 0)}，幂等跳过 {summary['raw_skipped']}，累计 {summary['raw_total']} 笔）",
         f"- **可执行账（`quiz/executable_ledger.csv`）**：新判 T+1 **{summary['exec_added']}** 笔（其中漏跑日真实T+1补判 {summary.get('exec_backfilled', 0)}，待核验 {summary['exec_verify']}，仍待判 {summary['pending_after']} 笔）",
-        f"- **前瞻四组表与决策时间戳审计（`quiz/forward_record.csv` + `decision_log.csv`）**：新增待填 **{summary['forward_added']}** 笔（累计 {summary['forward_total']} 笔）| 有效盘前/盘中决策 **{da.get('valid_alpha', 0)}** 笔 / 待填未过期 **{da.get('pending_open', 0)}** 笔 / 过期未填 **{da.get('pending_expired', 0)}** 笔 / 剔除污染 **{da.get('quarantined', 0)}** 笔 | 哈希链：**{'完整' if da.get('integrity_ok', True) else '⚠️ 异常'}**",
+        f"- **前瞻四组表与决策时间戳审计（`quiz/forward_record.csv` + `decision_log.csv`）**：新增待填 **{summary['forward_added']}** 笔（累计 {summary['forward_total']} 笔）| 有效盘前Alpha(≤T+1 09:25) **{da.get('valid_alpha', 0)}** 笔 / 盘中单列(不计Alpha) **{da.get('intraday_separate', 0)}** 笔 / 待填未过期 **{da.get('pending_open', 0)}** 笔 / 过期未填 **{da.get('pending_expired', 0)}** 笔 / 剔除污染 **{da.get('quarantined', 0)}** 笔 | 哈希链：**{'完整' if da.get('integrity_ok', True) else '⚠️ 异常'}**",
         f"- **逐日回放校验（比对 `{summary['prev_cut'] or '无前日'}`）**：**{rep_badge}**（共同 {rep['common']} 笔，昨日有今日无 {len(rep['only_in_yesterday'])}，今日多出 {len(rep['only_in_today'])}，字段差异 {len(rep['field_differences'])}）",
         f"- **事件 / ST 风险扫描**：核查状态 **{ev_status_label}** | 共检查候选 **{len(ev_items)}** 只，触发风险/注意提示 **{len(ev_warn)}** 只（只作提示，不改冻结名单）",
         "- **记录主观决策（强制带系统时间戳与哈希链）**：`python -X utf8 -B research-v2/daily/record_decision.py --list`",
@@ -851,7 +869,7 @@ def inject_report_audit(run_dir: Path, summary: dict[str, Any]) -> None:
   <div>截止日 <code>{html.escape(summary['cut'])}</code> · <code>signals.py</code> 哈希 <code>{html.escape(summary['definition_hash'][:16])}</code></div>
   <div>• 原始信号账（<code>quiz/raw_signal_ledger.csv</code>）：今日新增 <b>{summary['raw_added']}</b> 笔（漏跑补录 {summary.get('raw_backfilled', 0)}，幂等跳过 {summary['raw_skipped']}，累计 {summary['raw_total']} 笔）</div>
   <div>• 可执行账（<code>quiz/executable_ledger.csv</code>）：新判 T+1 <b>{summary['exec_added']}</b> 笔（补判漏跑日 {summary.get('exec_backfilled', 0)}，待核验 {summary['exec_verify']}，仍待判 {summary['pending_after']} 笔）</div>
-  <div>• 四组前瞻表（<code>quiz/forward_record.csv</code>）：新增待填 <b>{summary['forward_added']}</b> 笔（累计 {summary['forward_total']}） · 有效盘前/盘中决策 <b>{da.get('valid_alpha', 0)}</b> · 待填未过期 <b>{da.get('pending_open', 0)}</b> · 过期未填 <b>{da.get('pending_expired', 0)}</b> · 剔除污染 <b>{da.get('quarantined', 0)}</b></div>
+  <div>• 四组前瞻表（<code>quiz/forward_record.csv</code>）：新增待填 <b>{summary['forward_added']}</b> 笔（累计 {summary['forward_total']}） · 有效盘前Alpha(≤09:25) <b>{da.get('valid_alpha', 0)}</b> · 盘中单列(不计Alpha) <b>{da.get('intraday_separate', 0)}</b> · 待填未过期 <b>{da.get('pending_open', 0)}</b> · 过期未填 <b>{da.get('pending_expired', 0)}</b> · 剔除污染 <b>{da.get('quarantined', 0)}</b></div>
   <div>• 昨日回放（<code>{html.escape(str(summary['prev_cut'] or '无前日'))}</code>）：共同 {rep['common']} / 昨日有今日无 {len(rep['only_in_yesterday'])} / 今日多出 {len(rep['only_in_today'])} / 字段差异 {len(rep['field_differences'])}</div>
   <div>• 事件/ST风险核查：<b>{html.escape(ev_status_label)}</b> · 检查近期候选 <b>{len(ev_items)}</b> 只，触发提示 <b>{len(ev_warn)}</b> 只（限售解禁/减持/业绩雷/ST/低流动性）</div>
   <div style="margin-top:6px;font-size:12px;color:#475569;">决策登记命令（强制打系统时间戳并写入防篡改 <code>decision_log.csv</code>）：<code>python -X utf8 -B research-v2/daily/record_decision.py --list</code></div>

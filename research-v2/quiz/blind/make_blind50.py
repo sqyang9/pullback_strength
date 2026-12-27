@@ -19,6 +19,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import sys
 from pathlib import Path
@@ -157,8 +158,57 @@ def render_case_chart(df: pd.DataFrame, end_idx: int, row: Any, case_num: int, o
     plt.close(fig)
 
 
-def build_trainer_html(cases: list[dict[str, Any]], seed: int) -> str:
+def _norm_cdf(z: float) -> float:
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def compute_pool_power_profile(r_vals: np.ndarray | list[float] | None = None,
+                               n_cases: int = 50) -> dict[str, Any]:
+    """Compute transparent statistical power & MDE profile from aggregate 2017+ pool variance (zero answer leakage)."""
+    if r_vals is not None and len(r_vals) >= 10:
+        arr = np.asarray(r_vals, dtype=float)
+        arr = arr[np.isfinite(arr)]
+        n_pool = int(len(arr))
+        sd_r = float(np.std(arr, ddof=1))
+        win_p = float(np.mean(arr > 0))
+    else:
+        n_pool, sd_r, win_p = 685, 2.181, 0.442
+
+    n_arm = max(1, n_cases // 2)
+    z_a1, z_a2, z_b = 1.6449, 1.9600, 0.8416
+    se_diff_r = sd_r * math.sqrt(2.0 / n_arm)
+    mde_r_1s = (z_a1 + z_b) * se_diff_r
+    mde_r_2s = (z_a2 + z_b) * se_diff_r
+    se_diff_p = math.sqrt(2.0 * win_p * (1.0 - win_p) / n_arm)
+    mde_win_1s_pp = (z_a1 + z_b) * se_diff_p * 100.0
+    mde_win_2s_pp = (z_a2 + z_b) * se_diff_p * 100.0
+    mde_bin_1s_pp = (z_a1 + z_b) * math.sqrt(0.25 / max(1, n_cases)) * 100.0
+    power_030r_pct = _norm_cdf(0.30 / se_diff_r - z_a1) * 100.0 if se_diff_r > 0 else 0.0
+    power_050r_pct = _norm_cdf(0.50 / se_diff_r - z_a1) * 100.0 if se_diff_r > 0 else 0.0
+    req_n_050r = int(math.ceil(2.0 * ((z_a2 + z_b) ** 2) * (2.0 * sd_r ** 2) / (0.50 ** 2)))
+    req_n_030r = int(math.ceil(2.0 * ((z_a2 + z_b) ** 2) * (2.0 * sd_r ** 2) / (0.30 ** 2)))
+    return dict(
+        n_cases=n_cases,
+        n_pool=n_pool,
+        sd_r=round(sd_r, 3),
+        win_p=round(win_p, 3),
+        se_diff_r=round(se_diff_r, 3),
+        mde_r_1s=round(mde_r_1s, 2),
+        mde_r_2s=round(mde_r_2s, 2),
+        mde_win_1s_pp=round(mde_win_1s_pp, 1),
+        mde_win_2s_pp=round(mde_win_2s_pp, 1),
+        mde_bin_1s_pp=round(mde_bin_1s_pp, 1),
+        power_030r_pct=round(power_030r_pct, 1),
+        power_050r_pct=round(power_050r_pct, 1),
+        req_n_050r=req_n_050r,
+        req_n_030r=req_n_030r,
+    )
+
+
+def build_trainer_html(cases: list[dict[str, Any]], seed: int,
+                       power_profile: dict[str, Any] | None = None) -> str:
     """Build strictly ZERO-ANSWER blind trainer HTML (impossible to peek via source or DevTools)."""
+    pp = power_profile or compute_pool_power_profile(None, n_cases=len(cases) or 50)
     pub_cases = [
         dict(case=c["case"], img=f"blind50/case{c['case']:02d}.png", form=c["form"],
              stop_width_pct=c["stop_width_pct"], rs_dd60_pct=c["rs_dd60_pct"])
@@ -232,6 +282,13 @@ def build_trainer_html(cases: list[dict[str, Any]], seed: int) -> str:
       <b>真盲测防偷看机制</b>：本网页<b>不包含任何答案、股票代码、名称、日期或涨跌结局</b>（即使查看网页源码或 F12 也无答案可看）。答案已加密封存于本地 <code>blind50/.answers50_sealed.json</code>。<br>
       做完 50 题后点击右上角「导出决策CSV」，然后在仓库根目录运行以下命令解封并生成评分报告：<br>
       <code>python -X utf8 -B research-v2/quiz/blind/grade_blind50.py --decisions blind50_my_decisions_seed{seed}.csv</code>
+    </div>
+    <div class="hint" style="background:#fffbeb;border-left:4px solid #d97706;color:#78350f;">
+      <b>📊 统计功效与样本量说明（N={pp['n_cases']} 仅作粗筛/排雷，非正 Alpha 充分统计证明）</b>：<br>
+      • 三形态单笔 R 分布强右偏高方差（2017+ 全样本池 N={pp['n_pool']}，单笔标准差 <b>σ={pp['sd_r']:.2f}R</b>）；按 25买 vs 25不买 估算，两组均 R 差值标准误约 <b>SE={pp['se_diff_r']:.2f}R</b>。<br>
+      • 在 <b>80% 统计功效（α=0.05）</b>下，50 题的最小可检测效应（MDE）高达 <b>+{pp['mde_r_1s']:.2f}R（单侧）/ +{pp['mde_r_2s']:.2f}R（双侧）</b>，胜率差 MDE 约 <b>{pp['mde_win_1s_pp']:.1f}~{pp['mde_win_2s_pp']:.1f} 个百分点</b>（单组 50 题二项胜率检验对 50% 基准的单侧 MDE 亦为 +{pp['mde_bin_1s_pp']:.1f}pp，需 ≥32/50 才达单侧 p&lt;0.05）。<br>
+      • 对温和真实优势（+0.30R / +0.50R），N=50 的单侧检出功效仅约 <b>{pp['power_030r_pct']:.1f}% / {pp['power_050r_pct']:.1f}%</b>；要以 80% 双侧功效稳定检出 +0.50R / +0.30R 分别需要约 <b>{pp['req_n_050r']} / {pp['req_n_030r']} 笔</b>样本。<br>
+      • <b>使用定位</b>：50 笔盲测用于<b>排雷（及时发现明显负 Alpha 或无效直觉标签）与流程校准</b>；即便盲测跑出正超额，也<b>不可单独宣称已证实主观正 Alpha</b>，评分报告将同步给出置换检验 p 值、95% 置信区间与 MDE，最终以实盘前瞻账累计结果为准。
     </div>
   </div>
 </div>
@@ -425,9 +482,10 @@ def main():
         pwd = secrets.token_urlsafe(24)
         SEAL_KEY_FILE.write_text(pwd, encoding="utf8")
 
+    power_profile = compute_pool_power_profile(d["r"].dropna().values, n_cases=len(answers))
     sealed = seal_answers_payload(dict(seed=args.seed, n=len(answers), excluded_spoiled=len(spoiled_keys), cases=answers), pwd)
     SEALED_ANS_OUT.write_text(json.dumps(sealed, ensure_ascii=False, indent=2), encoding="utf8")
-    TRAINER_HTML.write_text(build_trainer_html(answers, args.seed), encoding="utf8")
+    TRAINER_HTML.write_text(build_trainer_html(answers, args.seed, power_profile=power_profile), encoding="utf8")
 
     if LEGACY_PLAIN_ANS.is_file():
         LEGACY_PLAIN_ANS.unlink()

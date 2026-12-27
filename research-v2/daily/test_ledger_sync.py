@@ -108,14 +108,20 @@ class TestLedgerSync(unittest.TestCase):
                     forward_path=fwd_p, decision_log_path=log_p, kdata_dir=root / "nokdata",
                 )
 
-            # Stamp INTRADAY decision on sz300001 at 2026-12-25 10:05
+            # Stamp INTRADAY decision on sz300001 at 2026-12-25 10:05 -> segregated, MUST NOT count in valid_alpha!
             d2 = LS.record_forward_decision(
                 "2026-12-24", "300001", "VCP", "不买", reason_tag="位置偏高",
                 now_dt=datetime(2026, 12, 25, 10, 5, tzinfo=CST),
                 forward_path=fwd_p, decision_log_path=log_p, kdata_dir=root / "nokdata",
             )
-            self.assertEqual(d2["decision_timing"], "盘中有效")
-            self.assertTrue(d2["is_valid_for_alpha"])
+            self.assertEqual(d2["decision_timing"], LS.TIMING_INTRADAY)
+            self.assertFalse(d2["is_valid_for_alpha"])
+
+            # Also verify 09:27 (after 09:25 auction open print!) is classified as intraday, NOT pre-open!
+            self.assertEqual(
+                LS.classify_decision_timing("2026-12-25T09:27:00+08:00", "2026-12-25T09:25:00+08:00", "2026-12-25T15:00:00+08:00"),
+                LS.TIMING_INTRADAY,
+            )
 
             # Day 2 (2026-12-25): sh600001 可执行, sz300001 未成交(一字涨停), sz000001 等待(停牌)
             self._write_bar(bars, "sh600001", [
@@ -148,8 +154,9 @@ class TestLedgerSync(unittest.TestCase):
             self.assertEqual(s2["gap_days"], 0)
             self.assertTrue(s2["replay"]["consistent"])
             self.assertEqual(s2["replay"]["common"], 3)
-            # Pre-open & intraday decisions survived T+1 market-fact update intact!
-            self.assertEqual(s2["decision_audit"]["valid_alpha"], 2)
+            # ONLY strictly pre-open (<=09:25) decision counts in valid_alpha; intraday is tracked separately!
+            self.assertEqual(s2["decision_audit"]["valid_alpha"], 1)
+            self.assertEqual(s2["decision_audit"]["intraday_separate"], 1)
             self.assertEqual(s2["decision_audit"]["pending_expired"], 1)  # sz000001 remained undecided after 15:00
             self.assertTrue(s2["decision_audit"]["integrity_ok"])
 
@@ -235,6 +242,15 @@ class TestLedgerSync(unittest.TestCase):
             self.assertEqual(aud_timing["valid_alpha"], 0)  # MUST NOT count forged timing as valid_alpha!
             self.assertGreaterEqual(aud_timing["tampered_count"], 1)
             rows[0]["decision_timing"] = orig_timing
+
+            # 3b. Simulate forging decision_deadline_open later than true T+1 09:25 (even in both CSV + log!)
+            rows_orig_open = rows[0]["decision_deadline_open"]
+            rows[0]["decision_deadline_open"] = "2026-12-25T14:59:00+08:00"
+            LS._atomic_write_csv(fwd_p, LS.FORWARD_FIELDS, rows)
+            aud_open_forge = LS.audit_forward_decisions(fwd_p, log_p, sync_runs_path=runs_p, kdata_dir=root / "nokdata")
+            self.assertFalse(aud_open_forge["integrity_ok"])
+            self.assertEqual(aud_open_forge["valid_alpha"], 0)
+            rows[0]["decision_deadline_open"] = rows_orig_open
 
             # 4. Simulate manual Excel tamper on forward_record.csv (changing decision without decision_log!)
             rows[1]["decision"] = "买"

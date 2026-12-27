@@ -2,10 +2,10 @@
 """口径一主观前瞻决策签章工具（强制打系统时钟时间戳 + SHA256 哈希链）。
 
 用途：杜绝“事后看涨跌再填买/不买”污染前瞻主观 Alpha 统计。
-  - 每次决策自动记录系统时钟 decision_at，对照 decision_deadline_open (T+1 09:30) 与
+  - 每次决策自动记录系统时钟 decision_at，对照 decision_deadline_open (T+1 09:25 集合竞价出价前) 与
     decision_deadline_close (T+1 15:00) 自动分类：
-      * 盘前有效（≤ T+1 09:30）：计入主观 Alpha（零日内前视）
-      * 盘中有效（T+1 09:30~15:00）：计入主观 Alpha（正常交易时段执行）
+      * 盘前有效（≤ T+1 09:25）：唯一计入主观 Alpha 统计（零开盘价与日内走势前视）
+      * 盘中单列（T+1 09:25~15:00）：正常签章入账单列复盘，绝不混入盘前主观 Alpha
       * 事后补填 / 漏跑补录 / 改判：自动隔离，剔除主观 Alpha 统计
   - 同步追加到防篡改哈希链日志 quiz/decision_log.csv，并更新 quiz/forward_record.csv。
 
@@ -49,9 +49,9 @@ def cmd_list(forward_path: Path) -> None:
         elif d_close and now > d_close:
             st = "⚠️ 已过盘中截止(补填将剔除Alpha)"
         elif d_open and now > d_open:
-            st = "盘中有效窗口(≤15:00)"
+            st = "盘中窗口(09:25~15:00，单列不计主观Alpha)"
         else:
-            st = "✅ 盘前有效窗口(≤09:30)"
+            st = "✅ 盘前有效窗口(≤09:25，计主观Alpha)"
         print(
             f"{r['signal_date']:10s} {r['code']:6s} {r['name'][:8]:8s} {r['pattern']:6s} "
             f"{str(r.get('confirm_price','')):>8s} {str(r.get('invalid_price','')):>8s} "
@@ -63,7 +63,8 @@ def cmd_audit(forward_path: Path, decision_log_path: Path) -> int:
     LS.ensure_optional_ledgers(forward_path=forward_path, decision_log_path=decision_log_path)
     res = LS.audit_forward_decisions(forward_path=forward_path, decision_log_path=decision_log_path)
     print(
-        f"[decision_audit] total={res['total']} | 有效主观Alpha={res['valid_alpha']} | "
+        f"[decision_audit] total={res['total']} | 有效盘前Alpha={res['valid_alpha']} | "
+        f"盘中单列(不计Alpha)={res.get('intraday_separate', 0)} | "
         f"待填未过期={res['pending_open']} | 过期未填={res['pending_expired']} | "
         f"剔除污染={res['quarantined']} | 哈希链完整={res['integrity_ok']}"
     )

@@ -31,51 +31,92 @@ EARNINGS_WINDOWS = [
     ((10, 20), (10, 31), "三季报压哨披露雷区"),
 ]
 
-# Negation / positive-override regexes to suppress classic A-share false positives
-_RE_NO_REDUCE = re.compile(r"(承诺不减持|不减持|未减持|终止减持|提前终止减持|停止减持|取消减持|放弃减持|不实施减持)")
-_RE_NO_UNLOCK = re.compile(r"(不解禁|暂不解禁|延期解禁|解锁条件未成就)")
-_RE_NO_DELIST = re.compile(r"(不存在退市|撤销退市风险警示|撤销其他风险警示|撤销风险警示|申请撤销)")
-_RE_POS_EARN = re.compile(r"(预增|略增|扭亏|大幅增长|同比上升|减亏)")
-_RE_NEG_EARN_LOSS = re.compile(r"(预亏|首亏|续亏|盈转亏|转亏)")
-_RE_NEG_EARN_DROP = re.compile(r"(预减|略减|业绩下修|下修|业绩预告修正.*?(下降|亏损|下调)|净利润.*?(下降|亏损))")
+# Negation, convertible-bond guard, and hard-positive overrides for real A-share filings
+_RE_REDUCE_HARD = re.compile(r"(拟减持|拟通过.{0,16}减持|减持计划预披露|减持股份预披露|违规减持|被动减持)")
+_RE_NO_REDUCE = re.compile(
+    r"(承诺.{0,24}不.{0,14}减持|不减持|未减持|未实施.{0,6}减持|终止.{0,8}减持|停止.{0,8}减持|"
+    r"取消.{0,8}减持|放弃.{0,8}减持|不实施.{0,8}减持|减持.{0,8}(?:数量|股份)为\s*0)"
+)
+_RE_UNLOCK = re.compile(
+    r"(解禁|解除限售|限售股(?:份)?上市流通|首发(?:前)?(?:部分)?(?:已发行)?股(?:份)?上市流通|"
+    r"首次公开发行(?:前)?(?:部分)?(?:已发行)?(?:限售)?股(?:份)?上市流通|战略配售股(?:份)?上市流通|"
+    r"向特定对象发行.{0,10}上市流通|非公开发行.{0,10}上市流通)"
+)
+_RE_NO_UNLOCK = re.compile(r"(不解禁|暂不解禁|延期解禁|解锁条件未成就|暂缓解除限售|不予解除限售)")
+_RE_CB_RESET = re.compile(r"(转债|可转债|转股价格)")
+_RE_POS_EARN = re.compile(r"(预增|略增|扭亏|大幅增长|同比上升|业绩上修|向上修正业绩|上调.{0,8}业绩)")
+_RE_UP_REVISE = re.compile(r"(上修|上调|预增|扭亏|向上修正)")
+_RE_NEG_EARN_LOSS = re.compile(r"(预亏|首亏|续亏|盈转亏|转亏|预计.{0,14}亏损)")
+_RE_NO_LOSS = re.compile(r"(扭亏|不构成.{0,6}亏损|未发生.{0,6}亏损)")
+_RE_NO_LOSS_PRIOR = re.compile(r"(扭亏|不构成.{0,6}亏损|未发生.{0,6}亏损|上年同期亏损|同期亏损)")
+_RE_NEG_EARN_DROP = re.compile(
+    r"(预减|略减|业绩下修|业绩预告向下修正|向下修正.{0,8}业绩|业绩(?:预告|快报)修正|"
+    r"净利润.{0,18}(?:下降|下滑|减少|预减))"
+)
+_RE_EARN_NEUTRAL = re.compile(r"(业绩预告|业绩快报)")
+_RE_FREEZE_HARD = re.compile(r"(再冻结|新增.{0,6}冻结|被司法冻结|被轮候冻结|被冻结|继续冻结|司法拍卖|司法变卖)")
+_RE_NO_FREEZE = re.compile(r"(解除.{0,8}(?:司法|轮候)?冻结|解冻)")
+_RE_DELIST_HARD = re.compile(
+    r"(继续实施.{0,12}风险警示|叠加实施.{0,12}风险警示|仍被实施.{0,12}风险警示|"
+    r"可能被终止上市|终止上市决定|拟实施.{0,12}风险警示|被实施.{0,12}风险警示)"
+)
+_RE_NO_DELIST = re.compile(r"(不存在退市|不存在终止上市|撤销.{0,14}风险警示|申请撤销.{0,14}风险警示)")
 
-# Ordered rules: (tag, match_regex, negate_regex_or_None)
-NOTICE_RULES: list[tuple[str, re.Pattern[str], re.Pattern[str] | None]] = [
-    ("减持公告", re.compile(r"(拟减持|减持计划|减持股份|大宗交易减持|集中竞价减持|减持)"), _RE_NO_REDUCE),
-    ("询价转让(变相减持)", re.compile(r"(询价转让)"), None),
-    ("解禁公告", re.compile(r"(解禁|限售股上市流通|首发限售股上市)"), _RE_NO_UNLOCK),
-    ("业绩预亏", _RE_NEG_EARN_LOSS, None),
-    ("业绩预减/下修", _RE_NEG_EARN_DROP, None),
-    ("业绩亏损", re.compile(r"亏损"), _RE_POS_EARN),
-    ("立案调查", re.compile(r"(立案|被调查)"), None),
-    ("高管留置/涉案", re.compile(r"(留置|采取强制措施|刑事拘留|逮捕)"), None),
-    ("行政处罚", re.compile(r"(行政处罚|市场禁入)"), None),
-    ("监管处分/警示", re.compile(r"(公开谴责|通报批评|警示函|责令改正|监管谈话)"), None),
-    ("交易所问询/关注", re.compile(r"(问询函|关注函|监管工作函)"), None),
-    ("股权/账户冻结", re.compile(r"(司法冻结|轮候冻结|银行账户.*?冻结|股份.*?冻结)"), None),
-    ("债务违约/破产重整", re.compile(r"(债务违约|未能清偿到期债务|破产清算|破产重整|预重整)"), None),
-    ("异常停牌核查", re.compile(r"(停牌核查)"), None),
-    ("退市/*ST风险", re.compile(r"(退市|\*ST|风险警示)"), _RE_NO_DELIST),
-    ("重大诉讼/仲裁", re.compile(r"(重大诉讼|重大仲裁)"), None),
+# Ordered rules: (tag, match_regex, negate_regex_or_None, hard_positive_override_or_None)
+NOTICE_RULES: list[tuple[str, re.Pattern[str], re.Pattern[str] | None, re.Pattern[str] | None]] = [
+    ("减持公告", re.compile(r"(拟减持|减持计划|减持股份|大宗交易减持|集中竞价减持|违规减持|被动减持|减持)"),
+     _RE_NO_REDUCE, _RE_REDUCE_HARD),
+    ("询价转让(变相减持)", re.compile(r"(询价转让)"), re.compile(r"(终止.{0,8}询价转让|取消.{0,8}询价转让)"), None),
+    ("解禁公告", _RE_UNLOCK, _RE_NO_UNLOCK, None),
+    ("立案调查", re.compile(r"(立案|被调查)"), re.compile(r"(不予立案|撤案|解除立案|撤销立案)"), None),
+    ("高管留置/涉案", re.compile(r"(留置|采取强制措施|刑事拘留|逮捕)"), re.compile(r"(解除留置|解除强制措施)"), None),
+    ("行政处罚", re.compile(r"(行政处罚|市场禁入)"), None, None),
+    ("监管处分/警示", re.compile(r"(公开谴责|通报批评|警示函|责令改正|监管谈话)"), None, None),
+    ("交易所问询/关注", re.compile(r"(问询函|关注函|监管工作函)"), None, None),
+    ("股权/账户冻结", re.compile(r"(司法冻结|轮候冻结|银行账户.{0,10}冻结|股份.{0,10}冻结|资金.{0,10}冻结|司法拍卖|司法变卖)"),
+     _RE_NO_FREEZE, _RE_FREEZE_HARD),
+    ("债务违约/破产重整", re.compile(r"(债务违约|质押违约|未能清偿到期债务|违约风险|强制平仓|破产清算|破产重整|预重整|申请破产|被申请破产)"),
+     re.compile(r"(不存在.{0,8}违约|未发生.{0,8}违约|撤回破产申请|不予受理破产)"), None),
+    ("异常停牌核查", re.compile(r"(停牌核查)"), None, None),
+    ("退市/*ST风险", re.compile(r"(退市|\*ST|风险警示|终止上市)"), _RE_NO_DELIST, _RE_DELIST_HARD),
+    ("重大诉讼/仲裁", re.compile(r"(重大诉讼|重大仲裁)"), None, None),
 ]
 
 HIGH_RISK_TOKENS = (
-    "ST", "退市", "立案", "留置", "涉案", "处罚", "预亏", "亏损", "下修",
-    "解禁", "减持", "询价转让", "冻结", "违约", "破产", "重整", "停牌核查",
+    "ST", "退市", "立案", "留置", "涉案", "处罚", "预亏", "亏损", "下修", "预减",
+    "解禁", "减持", "询价转让", "冻结", "违约", "破产", "重整", "停牌核查", "司法拍卖",
 )
 
 
 def classify_notice_title(title: str) -> list[str]:
-    """Classify a single A-share announcement title into risk tags with negation guards."""
+    """Classify a single A-share announcement title into risk tags with negation, CB, and hard-positive guards."""
     t = str(title or "")
     if not t:
         return []
     hits: list[str] = []
-    for tag, pat, neg in NOTICE_RULES:
+    for tag, pat, neg, hard_pos in NOTICE_RULES:
         if pat.search(t):
-            if neg is not None and neg.search(t):
+            has_hard = hard_pos is not None and hard_pos.search(t) is not None
+            if not has_hard and neg is not None and neg.search(t):
                 continue
             hits.append(tag)
+
+    # Earnings rules (guarded against convertible-bond price resets like '不向下修正转股价格' and positive news)
+    is_cb_only = _RE_CB_RESET.search(t) is not None and "业绩" not in t
+    earn_neg_hit = False
+    if _RE_NEG_EARN_LOSS.search(t) and not _RE_NO_LOSS.search(t):
+        hits.append("业绩预亏")
+        earn_neg_hit = True
+    if not is_cb_only and _RE_NEG_EARN_DROP.search(t):
+        if not _RE_POS_EARN.search(t) and not _RE_UP_REVISE.search(t):
+            hits.append("业绩预减/下修")
+            earn_neg_hit = True
+    if "业绩预亏" not in hits and "亏损" in t and not _RE_NO_LOSS_PRIOR.search(t):
+        hits.append("业绩亏损")
+        earn_neg_hit = True
+    if not earn_neg_hit and _RE_EARN_NEUTRAL.search(t) and not _RE_POS_EARN.search(t):
+        hits.append("业绩预告(核实盈亏)")
+
     return hits
 
 
