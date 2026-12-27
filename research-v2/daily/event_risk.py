@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """个股事件风险与 ST/退市风险核查（只读风险标注，不修改任何冻结信号口径）。
 
-四层风险核查（明确暴露每一层在线/离线/限额/异常状态，绝不静默假装“干净”）：
+四层风险核查（明确暴露每一层状态 + 否定词防误报 + 高危雷区全覆盖 + 解禁按近期升序查）：
   1. ST / *ST / 退市整理期风险（名称检测 + 主板近20日疑似5%涨跌幅异常 + 低流动性 amt20<5000万）
   2. A 股财报业绩雷高发日历窗口（1/15-31、4/15-30、7/1-15、8/20-31、10/20-31）
-  3. 未来 25 自然日内限售股解禁（东方财富公开接口 RPT_LIFT_STAGE）
-  4. 近 15 日重大风险公告标题扫描（东方财富公开公告接口：减持/解禁/业绩预亏/立案处罚/风险提示/退市）
+  3. 未来 25 自然日内限售股解禁（东方财富 RPT_LIFT_STAGE，按 FREE_DATE >= cut 升序查前 20 笔）
+  4. 近 15 日重大风险公告标题扫描（东方财富公告接口 page_size=50，含否定词防误报与留置/冻结/违约/下修/询价转让等雷区）
 """
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
@@ -30,22 +31,52 @@ EARNINGS_WINDOWS = [
     ((10, 20), (10, 31), "三季报压哨披露雷区"),
 ]
 
-RISK_KEYWORDS = [
-    ("减持", "减持公告"),
-    ("解禁", "解禁公告"),
-    ("预亏", "业绩预亏"),
-    ("预减", "业绩预减"),
-    ("业绩预告", "业绩预告"),
-    ("业绩快报", "业绩快报"),
-    ("立案", "立案调查"),
-    ("行政处罚", "行政处罚"),
-    ("警示函", "监管警示函"),
-    ("问询函", "交易所问询"),
-    ("退市", "退市风险"),
-    ("*ST", "*ST风险"),
-    ("风险警示", "风险警示"),
-    ("风险提示", "异常/风险提示"),
+# Negation / positive-override regexes to suppress classic A-share false positives
+_RE_NO_REDUCE = re.compile(r"(承诺不减持|不减持|未减持|终止减持|提前终止减持|停止减持|取消减持|放弃减持|不实施减持)")
+_RE_NO_UNLOCK = re.compile(r"(不解禁|暂不解禁|延期解禁|解锁条件未成就)")
+_RE_NO_DELIST = re.compile(r"(不存在退市|撤销退市风险警示|撤销其他风险警示|撤销风险警示|申请撤销)")
+_RE_POS_EARN = re.compile(r"(预增|略增|扭亏|大幅增长|同比上升|减亏)")
+_RE_NEG_EARN_LOSS = re.compile(r"(预亏|首亏|续亏|盈转亏|转亏)")
+_RE_NEG_EARN_DROP = re.compile(r"(预减|略减|业绩下修|下修|业绩预告修正.*?(下降|亏损|下调)|净利润.*?(下降|亏损))")
+
+# Ordered rules: (tag, match_regex, negate_regex_or_None)
+NOTICE_RULES: list[tuple[str, re.Pattern[str], re.Pattern[str] | None]] = [
+    ("减持公告", re.compile(r"(拟减持|减持计划|减持股份|大宗交易减持|集中竞价减持|减持)"), _RE_NO_REDUCE),
+    ("询价转让(变相减持)", re.compile(r"(询价转让)"), None),
+    ("解禁公告", re.compile(r"(解禁|限售股上市流通|首发限售股上市)"), _RE_NO_UNLOCK),
+    ("业绩预亏", _RE_NEG_EARN_LOSS, None),
+    ("业绩预减/下修", _RE_NEG_EARN_DROP, None),
+    ("业绩亏损", re.compile(r"亏损"), _RE_POS_EARN),
+    ("立案调查", re.compile(r"(立案|被调查)"), None),
+    ("高管留置/涉案", re.compile(r"(留置|采取强制措施|刑事拘留|逮捕)"), None),
+    ("行政处罚", re.compile(r"(行政处罚|市场禁入)"), None),
+    ("监管处分/警示", re.compile(r"(公开谴责|通报批评|警示函|责令改正|监管谈话)"), None),
+    ("交易所问询/关注", re.compile(r"(问询函|关注函|监管工作函)"), None),
+    ("股权/账户冻结", re.compile(r"(司法冻结|轮候冻结|银行账户.*?冻结|股份.*?冻结)"), None),
+    ("债务违约/破产重整", re.compile(r"(债务违约|未能清偿到期债务|破产清算|破产重整|预重整)"), None),
+    ("异常停牌核查", re.compile(r"(停牌核查)"), None),
+    ("退市/*ST风险", re.compile(r"(退市|\*ST|风险警示)"), _RE_NO_DELIST),
+    ("重大诉讼/仲裁", re.compile(r"(重大诉讼|重大仲裁)"), None),
 ]
+
+HIGH_RISK_TOKENS = (
+    "ST", "退市", "立案", "留置", "涉案", "处罚", "预亏", "亏损", "下修",
+    "解禁", "减持", "询价转让", "冻结", "违约", "破产", "重整", "停牌核查",
+)
+
+
+def classify_notice_title(title: str) -> list[str]:
+    """Classify a single A-share announcement title into risk tags with negation guards."""
+    t = str(title or "")
+    if not t:
+        return []
+    hits: list[str] = []
+    for tag, pat, neg in NOTICE_RULES:
+        if pat.search(t):
+            if neg is not None and neg.search(t):
+                continue
+            hits.append(tag)
+    return hits
 
 
 def check_earnings_window(cut: str) -> str | None:
@@ -68,7 +99,7 @@ def check_st_name(name: str) -> list[str]:
 
 
 def check_local_bar_risks(sym: str, cut: str, kdata_dir: Path = KDATA) -> tuple[list[str], str]:
-    """Return (flags, status) where status is 'ok' / 'missing' / 'error:<msg>' (never silent swallow)."""
+    """Return (flags, status) where status is 'ok' / 'missing' / 'error:<msg>'."""
     flags: list[str] = []
     p = kdata_dir / "parquet" / "day" / "none" / sym[:2].upper() / f"{sym[2:]}.parquet"
     if not p.is_file():
@@ -99,19 +130,20 @@ def _http_json(url: str, timeout: float = 5.0) -> dict[str, Any]:
 
 def fetch_upcoming_unlocks(code6: str, cut: str, horizon_days: int = 25,
                            timeout: float = 5.0) -> tuple[list[str], bool, str]:
-    """Query EastMoney RPT_LIFT_STAGE for restricted share unlocks within [cut, cut+horizon_days]."""
-    flt = urllib.parse.quote(f'(SECURITY_CODE="{code6}")')
+    """Query EastMoney RPT_LIFT_STAGE ascending from `cut` so near-term unlocks are never truncated."""
+    cut_s = cut[:10]
+    flt = urllib.parse.quote(f"(SECURITY_CODE=\"{code6}\")(FREE_DATE>='{cut_s}')")
     url = (
         "https://datacenter-web.eastmoney.com/api/data/v1/get"
         f"?reportName=RPT_LIFT_STAGE&columns=SECURITY_CODE,FREE_DATE,FREE_SHARES,FREE_RATIO"
-        f"&filter={flt}&pageSize=5&sortColumns=FREE_DATE&sortTypes=-1"
+        f"&filter={flt}&pageSize=20&sortColumns=FREE_DATE&sortTypes=1"
     )
     try:
         data = _http_json(url, timeout=timeout)
         rows = (data.get("result") or {}).get("data") or []
     except Exception as exc:
         return [], False, f"{type(exc).__name__}:{str(exc)[:80]}"
-    d0 = datetime.strptime(cut[:10], "%Y-%m-%d").date()
+    d0 = datetime.strptime(cut_s, "%Y-%m-%d").date()
     d1 = d0 + timedelta(days=horizon_days)
     flags = []
     for r in rows:
@@ -131,8 +163,8 @@ def fetch_upcoming_unlocks(code6: str, cut: str, horizon_days: int = 25,
 
 def fetch_recent_risk_notices(code6: str, cut: str, lookback_days: int = 15,
                               timeout: float = 5.0) -> tuple[list[str], bool, str]:
-    """Scan recent stock announcements from EastMoney for reduction/earnings/regulatory risks."""
-    url = f"https://np-anotice-stock.eastmoney.com/api/security/ann?page_size=15&page_index=1&ann_type=A&stock_list={code6}"
+    """Scan recent stock announcements (page_size=50) with negation-aware blowup keyword rules."""
+    url = f"https://np-anotice-stock.eastmoney.com/api/security/ann?page_size=50&page_index=1&ann_type=A&stock_list={code6}"
     try:
         data = _http_json(url, timeout=timeout)
         rows = (data.get("data") or {}).get("list") or []
@@ -140,8 +172,8 @@ def fetch_recent_risk_notices(code6: str, cut: str, lookback_days: int = 15,
         return [], False, f"{type(exc).__name__}:{str(exc)[:80]}"
     d1 = datetime.strptime(cut[:10], "%Y-%m-%d").date()
     d0 = d1 - timedelta(days=lookback_days)
-    seen_tags = set()
-    flags = []
+    seen_tags: set[str] = set()
+    flags: list[str] = []
     for r in rows:
         nd = str(r.get("notice_date") or "")[:10]
         title = str(r.get("title") or "")
@@ -152,8 +184,8 @@ def fetch_recent_risk_notices(code6: str, cut: str, lookback_days: int = 15,
                     continue
             except ValueError:
                 pass
-        for kw, tag in RISK_KEYWORDS:
-            if kw in title and tag not in seen_tags:
+        for tag in classify_notice_title(title):
+            if tag not in seen_tags:
                 seen_tags.add(tag)
                 flags.append(f"{tag}({nd})")
     return flags, True, ""
@@ -211,7 +243,8 @@ def check_stock_events(sym: str, name: str, cut: str, online: bool = True,
             online_status = "在线失败(降级离线)"
             online_ok = False
 
-    level = "高风险" if any(k in "".join(flags) for k in ("ST", "退市", "立案", "处罚", "预亏", "解禁", "减持")) else ("注意" if flags else "干净")
+    joined = "".join(flags)
+    level = "高风险" if any(k in joined for k in HIGH_RISK_TOKENS) else ("注意" if flags else "干净")
     return dict(
         sym=sym, code=code6, name=name, cut=cut,
         risk_level=level,
@@ -226,7 +259,6 @@ def check_stock_events(sym: str, name: str, cut: str, online: bool = True,
 
 
 def summarize_event_check(items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Summarize event-check coverage so reports NEVER hide offline fallback or partial API failures."""
     total = len(items)
     warn_count = sum(1 for x in items if x.get("flags"))
     full_online = sum(1 for x in items if x.get("online_status") == "全在线(解禁+公告)")
@@ -274,16 +306,23 @@ def summarize_event_check(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def batch_check_candidates(candidates: list[dict[str, Any]], cut: str, online: bool = True,
-                           max_online: int = 25, kdata_dir: Path = KDATA) -> list[dict[str, Any]]:
-    """Run read-only event/ST check on candidate dicts containing {sym, name}."""
-    seen = set()
-    out = []
+                           max_online: int = 40, kdata_dir: Path = KDATA) -> list[dict[str, Any]]:
+    """Run read-only event/ST check on confirmed + forming candidates containing {sym, name, form}."""
+    seen: dict[str, int] = {}
+    out: list[dict[str, Any]] = []
     online_cnt = 0
     for c in candidates:
         sym = str(c.get("sym") or "")
-        if not sym or sym in seen:
+        if not sym:
             continue
-        seen.add(sym)
+        flab = str(c.get("form") or "")
+        if sym in seen:
+            # Merge form tags if same stock appears in both confirmed & forming lists
+            existing = out[seen[sym]]
+            if flab and flab not in existing["form"].split("/"):
+                existing["form"] = (existing["form"] + "/" + flab).strip("/")
+            continue
+        seen[sym] = len(out)
         if online and online_cnt < max_online:
             online_cnt += 1
             res = check_stock_events(sym, str(c.get("name") or ""), cut, online=True, kdata_dir=kdata_dir)
@@ -291,6 +330,6 @@ def batch_check_candidates(candidates: list[dict[str, Any]], cut: str, online: b
             res = check_stock_events(sym, str(c.get("name") or ""), cut, online=False, capped_offline=True, kdata_dir=kdata_dir)
         else:
             res = check_stock_events(sym, str(c.get("name") or ""), cut, online=False, kdata_dir=kdata_dir)
-        res["form"] = c.get("form", "")
+        res["form"] = flab
         out.append(res)
     return out

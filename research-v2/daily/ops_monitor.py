@@ -269,11 +269,12 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
                 checks["replay_consistent"] = bool((ls.get("replay") or {}).get("consistent", False))
                 c1_gap_days = int(ls.get("gap_days", 0) or 0)
                 c1_gap_alert = str(ls.get("gap_alert", "") or "").strip()
+                c1_unresolved = ls.get("unresolved_uncovered_dates") or []
                 da = ls.get("decision_audit") or {}
-                checks["c1_no_gap"] = (c1_gap_days == 0 and not c1_gap_alert)
+                checks["c1_no_gap"] = (c1_gap_days == 0 and not c1_gap_alert and not c1_unresolved)
                 checks["c1_decision_integrity"] = bool(da.get("integrity_ok", True))
                 if not checks["c1_no_gap"]:
-                    alerts.append(f"口径一前瞻账漏跑缺口({cut}): {c1_gap_alert or f'gap_days={c1_gap_days}'}")
+                    alerts.append(f"口径一前瞻账漏跑缺口({cut}): {c1_gap_alert or f'gap_days={c1_gap_days}, unresolved={len(c1_unresolved)}'}")
                 if not checks["c1_decision_integrity"]:
                     errs = (da.get("chain_errors") or []) + (da.get("untimestamped") or []) + (da.get("tampered") or [])
                     alerts.append(f"口径一前瞻决策账完整性异常({cut}): {'；'.join(errs[:3])}")
@@ -291,14 +292,19 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
         c1_info["ok"] = all(checks.values())
         if not checks.get("report_html"):
             alerts.append(f"口径一缺失 report.html: {rdir}")
-        elif not checks.get("has_chart"):
-            alerts.append(f"口径一 report.html 缺少图表: {rdir}")
+        else:
+            if not checks.get("has_chart"):
+                alerts.append(f"口径一 report.html 缺少图表: {rdir}")
+            if not checks.get("has_psf_section"):
+                alerts.append(f"口径一 report.html 缺少站稳跟随额外节(PSF_V2_HTML_START): {rdir}")
+            if not checks.get("has_ledger_section"):
+                alerts.append(f"口径一 report.html 缺少前瞻三本账审计节(LEDGER_AUDIT_HTML_START): {rdir}")
         if not checks.get("ledger_sync_json"):
             alerts.append(f"口径一缺少 ledger_sync.json（前瞻三本账未同步）: {rdir}")
         elif not checks.get("replay_consistent"):
             alerts.append(f"口径一逐日回放校验发现不一致！详见 {ls_p}")
 
-    # 2. Caliber 2 report, ledger gap, sector warnings & acceptance gate check
+    # 2. Caliber 2 report, ledger gap, ledger hash chain, sector/QFQ warnings & acceptance gate check
     k2_html = k2_dir / "reports" / f"k2_order_{cut}.html"
     k2_json = k2_dir / "reports" / f"k2_order_{cut}.json"
     k2_sig = k2_dir / "ledger" / "k2_daily_signals.csv"
@@ -308,6 +314,8 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
         signal_logged=False,
         no_nav_gap=True,
         order_json_valid=True,
+        ledger_chain_ok=True,
+        no_k2_alerts=True,
         acceptance_gate_ok=True,
     )
     if k2_sig.is_file():
@@ -326,11 +334,28 @@ def check_reports_health(cut: str, runs_dir: Path = RUNS_DIR, k2_dir: Path = K2_
     if k2_json.is_file():
         try:
             k2_obj = json.loads(k2_json.read_text(encoding="utf8"))
+            seen_k2_alerts: set[str] = set()
             for sw in (k2_obj.get("sector_warnings") or []):
-                alerts.append(f"口径二持仓台账告警: {sw}")
+                msg = f"口径二持仓台账告警: {sw}"
+                if msg not in seen_k2_alerts:
+                    seen_k2_alerts.add(msg)
+                    alerts.append(msg)
+                k2_checks["no_k2_alerts"] = False
             for ka in (k2_obj.get("alerts") or []):
-                if "漏跑" not in ka and "持仓" not in ka:
-                    alerts.append(f"口径二运行告警: {ka}")
+                # Deduplicate exact duplicates already reported via sector_warnings or nav_gap without swallowing QFQ alerts!
+                if ka in (k2_obj.get("sector_warnings") or []):
+                    continue
+                if ka.startswith("纸面净值账本缺口告警") and not k2_checks["no_nav_gap"]:
+                    continue
+                msg = f"口径二运行告警: {ka}"
+                if msg not in seen_k2_alerts:
+                    seen_k2_alerts.add(msg)
+                    alerts.append(msg)
+                k2_checks["no_k2_alerts"] = False
+            lchain = k2_obj.get("ledger_chain") or {}
+            if lchain and not lchain.get("ok", True):
+                k2_checks["ledger_chain_ok"] = False
+                alerts.append(f"口径二账本哈希链异常: {'；'.join((lchain.get('errors') or [])[:3])}")
             gate = k2_obj.get("acceptance_gate") or {}
             if gate.get("status") == "FAIL_DEMOTE_TO_SHADOW":
                 k2_checks["acceptance_gate_ok"] = False
@@ -383,7 +408,13 @@ def run_monitor(cut: str, runs_dir: Path = RUNS_DIR, qfq_dir: Path = QFQ_DIR,
                 f"复权缓存大量过期：{qfq_res['stale_cut_count']}/{qfq_res['total_symbols']} 只因子截止日早于 {cut}"
             )
 
-    healthy = len(alerts) == 0
+    # Invariant: healthy can NEVER be True if either caliber check failed!
+    if not rep_res["caliber1"]["ok"] and not any("口径一" in a for a in alerts):
+        alerts.append("口径一体检未通过（存在未达标的报告或账本检查项）")
+    if not rep_res["caliber2"]["ok"] and not any("口径二" in a for a in alerts):
+        alerts.append("口径二体检未通过（存在未达标的报告或账本检查项）")
+
+    healthy = (len(alerts) == 0) and bool(rep_res["caliber1"]["ok"]) and bool(rep_res["caliber2"]["ok"])
     report = dict(
         cut=cut,
         checked_at=datetime.now(_CST).isoformat(timespec="seconds"),

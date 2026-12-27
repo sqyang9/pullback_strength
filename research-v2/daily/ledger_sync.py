@@ -340,11 +340,21 @@ def record_forward_decision(
 
 def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
                             decision_log_path: Path = DECISION_LOG_CSV,
-                            now_dt: datetime | None = None) -> dict[str, Any]:
-    """Verify hash-chain integrity, timestamps, and pre-open/intraday validity of all forward decisions."""
+                            sync_runs_path: Path = SYNC_RUNS_CSV,
+                            now_dt: datetime | None = None,
+                            kdata_dir: Path = KDATA,
+                            calendar_dates: list[str] | None = None) -> dict[str, Any]:
+    """Strictly recompute timing, backfill status, deadlines, and hash-chain integrity on every row.
+
+    Zero trust in CSV text cells: even if someone edits `decision_timing`, `backfill_flag`,
+    `decision_deadline_*`, or `notes` directly in Excel while leaving `decision_sha256` intact,
+    recomputation catches the tampering and refuses to count it in `valid_alpha`.
+    """
     now = now_dt or _now_cst()
     fwd_rows = _read_csv(forward_path)
     log_rows = _read_csv(decision_log_path)
+    run_rows = _read_csv(sync_runs_path) if sync_runs_path and sync_runs_path.is_file() else []
+    backfilled_cuts = {r["cut"] for r in run_rows if r.get("mode") in ("backfilled_gap", "uncovered_gap")}
 
     # 1. Verify append-only decision_log hash chain & monotonic timestamps
     chain_errors: list[str] = []
@@ -366,7 +376,7 @@ def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
         k = (lr.get("signal_date", ""), str(lr.get("code", "")).zfill(6), lr.get("pattern", ""))
         latest_log_by_key[k] = lr
 
-    # 2. Audit every row in forward_record.csv against decision_log + deadlines
+    # 2. Audit & RECOMPUTE every row in forward_record.csv against decision_log + deadlines + sync_runs
     valid_alpha = 0
     quarantined = 0
     pending_open = 0
@@ -375,12 +385,21 @@ def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
     tampered: list[str] = []
 
     for r in fwd_rows:
-        k = (r.get("signal_date", ""), str(r.get("code", "")).zfill(6), r.get("pattern", ""))
+        sdate = r.get("signal_date", "")
+        k = (sdate, str(r.get("code", "")).zfill(6), r.get("pattern", ""))
         k_str = f"{k[0]} {k[1]} {k[2]}"
         dec = str(r.get("decision", "")).strip()
-        d_close = _parse_iso_dt(r.get("decision_deadline_close", ""))
+        bf_cell = str(r.get("backfill_flag", "")).strip()
+        is_bf_truth = bool(bf_cell) or (sdate in backfilled_cuts)
+
+        if sdate in backfilled_cuts and not bf_cell:
+            tampered.append(f"{k_str}: 信号日 {sdate} 属漏跑补录日，但 forward_record.backfill_flag 被清空（疑似手改）")
+
+        d_open_cell = str(r.get("decision_deadline_open", "")).strip()
+        d_close_cell = str(r.get("decision_deadline_close", "")).strip()
+        d_close_dt = _parse_iso_dt(d_close_cell)
         if dec in ("", "待填"):
-            if d_close is not None and now > d_close:
+            if d_close_dt is not None and now > d_close_dt:
                 pending_expired += 1
             else:
                 pending_open += 1
@@ -388,7 +407,7 @@ def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
 
         dec_at = str(r.get("decision_at", "")).strip()
         dec_hash = str(r.get("decision_sha256", "")).strip()
-        timing = str(r.get("decision_timing", "")).strip()
+        timing_cell = str(r.get("decision_timing", "")).strip()
 
         if not dec_at or _parse_iso_dt(dec_at) is None:
             untimestamped.append(f"{k_str}: 已填决策「{dec}」但缺少 decision_at 时间戳")
@@ -400,13 +419,44 @@ def audit_forward_decisions(forward_path: Path = FORWARD_CSV,
             tampered.append(f"{k_str}: 决策未通过 record_decision.py 签章或哈希与 decision_log 不符（疑似手工直改CSV）")
             quarantined += 1
             continue
-        if (lr.get("decision") != dec or lr.get("decision_at") != dec_at
-                or lr.get("reason_tag", "") != str(r.get("reason_tag", "")).strip()):
-            tampered.append(f"{k_str}: forward_record 字段与 decision_log 签章记录不一致（疑似事后篡改）")
+
+        # Cross-check ALL signed fields (not just decision/reason/decision_at!)
+        mismatched_cols = [
+            col for col in ("decision", "reason_tag", "notes", "decision_at",
+                            "decision_deadline_open", "decision_deadline_close", "decision_timing")
+            if str(lr.get(col, "")).strip() != str(r.get(col, "")).strip()
+        ]
+        if mismatched_cols:
+            tampered.append(
+                f"{k_str}: forward_record 字段 {','.join(mismatched_cols)} 与 decision_log 签章记录不一致（疑似手改）"
+            )
             quarantined += 1
             continue
 
-        if timing in VALID_TIMINGS_FOR_ALPHA and not str(r.get("backfill_flag", "")).strip():
+        # Recompute deadlines & timing independently from immutable signal_date + decision_at!
+        exp_open, exp_close = decision_deadlines(
+            sdate, kdata_dir=kdata_dir, calendar_dates=calendar_dates,
+            known_check_date=r.get("check_date") or None,
+        )
+        # Signed deadline_close cannot be forged later than true T+1 (or actual check_date if suspended)
+        if d_close_cell[:10] > exp_close[:10]:
+            tampered.append(f"{k_str}: decision_deadline_close={d_close_cell} 晚于真实截止 {exp_close}（疑似放宽截止）")
+            quarantined += 1
+            continue
+
+        recomputed_timing = classify_decision_timing(
+            dec_at, d_open_cell, d_close_cell,
+            backfill_flag="漏跑补录" if is_bf_truth else "",
+            is_amend=(lr.get("is_amend") == "1"),
+        )
+        if recomputed_timing != timing_cell or recomputed_timing != str(lr.get("decision_timing", "")).strip():
+            tampered.append(
+                f"{k_str}: 表格 timing='{timing_cell}' 与重算结果 '{recomputed_timing}' 不符（拒绝计入主观Alpha）"
+            )
+            quarantined += 1
+            continue
+
+        if recomputed_timing in VALID_TIMINGS_FOR_ALPHA and not is_bf_truth:
             valid_alpha += 1
         else:
             quarantined += 1
@@ -959,18 +1009,30 @@ def sync_run(run_dir: Path, bars_dir: Path | None = None,
             uncovered_dates=";".join(uncovered_missed), definition_hash=dhash,
         ))
 
+    # Persistent unresolved >14-day uncovered gaps across ALL historical runs (never goes silent next day!)
+    all_sync_runs = _read_csv(sync_runs_path)
+    uncovered_ever = {r["cut"] for r in all_sync_runs if r.get("mode") == "uncovered_gap"}
+    resolved_ever = {r["cut"] for r in all_sync_runs if r.get("mode") == "resolved_gap"}
+    unresolved_uncovered = sorted(uncovered_ever - resolved_ever)
+
     gap_days = len(missed_dates)
-    gap_alert = ""
+    gap_parts = []
     if uncovered_missed:
-        gap_alert = (
-            f"严重缺口：漏跑 {gap_days} 个交易日({missed_dates[0]}~{missed_dates[-1]})，"
-            f"其中 {len(uncovered_missed)} 日({uncovered_missed[0]}~{uncovered_missed[-1]})已超出近15日扫描窗口无法自动补录，请历史重跑补账！"
+        gap_parts.append(
+            f"本次严重缺口：漏跑 {gap_days} 个交易日({missed_dates[0]}~{missed_dates[-1]})，"
+            f"其中 {len(uncovered_missed)} 日({uncovered_missed[0]}~{uncovered_missed[-1]})超出近15日扫描窗口无法自动补录！"
         )
     elif recoverable_missed:
-        gap_alert = (
+        gap_parts.append(
             f"漏跑 {gap_days} 个交易日({recoverable_missed[0]}~{recoverable_missed[-1]})，"
             f"已自动补录原始信号 {raw_backfilled} 笔、按真实逐日T+1补判 {exec_backfilled} 笔（补录信号已标注剔除主观Alpha）"
         )
+    if unresolved_uncovered and (set(unresolved_uncovered) != set(uncovered_missed) or not gap_parts):
+        gap_parts.append(
+            f"持续未解决历史缺口：共 {len(unresolved_uncovered)} 个交易日({unresolved_uncovered[0]}~{unresolved_uncovered[-1]})超出15日窗口尚未补账，"
+            "请人工历史重跑补录并在 ledger_sync_runs.csv 登记 resolved_gap 后才解除告警！"
+        )
+    gap_alert = "；".join(gap_parts)
 
     _record_sync_run(sync_runs_path, dict(
         cut=cut, synced_at=now_iso,
@@ -990,14 +1052,33 @@ def sync_run(run_dir: Path, bars_dir: Path | None = None,
         backfilled_dates=recoverable_set,
     )
     decision_audit = audit_forward_decisions(
-        forward_path=forward_path, decision_log_path=decision_log_path, now_dt=now_dt,
+        forward_path=forward_path, decision_log_path=decision_log_path,
+        sync_runs_path=sync_runs_path, now_dt=now_dt,
+        kdata_dir=kdata_dir, calendar_dates=mkt_dates,
     )
 
-    # 5. Read-only Event / ST / Unlock / Notice risk check on recent confirmed candidates
+    # 5. Read-only Event / ST / Unlock / Notice risk check on BOTH confirmed AND top forming candidates
     cand_for_ev = []
     for key, flab in [("platform_sig", "平台"), ("vcp_sig", "VCP"), ("trough_sig", "trough")]:
         for r in scan_res.get(key) or []:
             cand_for_ev.append(dict(sym=r["sym"], name=r.get("name", ""), form=flab))
+    # Include top forming watchlists displayed in report.html (trough_form top 8 + valid-band platform_forming top 8)
+    for r in (scan_res.get("trough_form") or [])[:8]:
+        cand_for_ev.append(dict(sym=r["sym"], name=r.get("name", ""), form="trough形成中"))
+    pform_all = scan_res.get("platform_forming") or []
+    pform_valid = [r for r in pform_all if float(r.get("P", 0) or 0) > 0 and float(r.get("close_t0", 0) or 0) > float(r.get("P", 0)) / 0.97]
+    for r in (pform_valid[:8] if pform_valid else pform_all[:5]):
+        cand_for_ev.append(dict(sym=r["sym"], name=r.get("name", ""), form="平台形成中"))
+    # Include today's stand-follow triggers if psf_v2.json is present in run_dir
+    psf_p = run_dir / "psf_v2.json"
+    if psf_p.is_file():
+        try:
+            psf_obj = json.loads(psf_p.read_text(encoding="utf8"))
+            for r in (psf_obj.get("new_triggers") or [])[:10]:
+                cand_for_ev.append(dict(sym=r["sym"], name=r.get("name", ""), form="站稳跟随"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"[WARN] 读取 psf_v2.json 失败({psf_p}): {exc}", file=sys.stderr, flush=True)
+
     event_risks = ER.batch_check_candidates(cand_for_ev, cut=cut, online=check_online, kdata_dir=kdata_dir)
     event_risk_summary = ER.summarize_event_check(event_risks)
 
@@ -1021,6 +1102,7 @@ def sync_run(run_dir: Path, bars_dir: Path | None = None,
         gap_days=gap_days,
         missed_dates=missed_dates,
         uncovered_missed=uncovered_missed,
+        unresolved_uncovered_dates=unresolved_uncovered,
         gap_alert=gap_alert,
         decision_audit=decision_audit,
         replay=replay,

@@ -118,6 +118,31 @@ class TestOpsMonitor(unittest.TestCase):
             self.assertFalse(r2["healthy"])
             self.assertTrue(any("JSON 解析失败" in a for a in r2["alerts"]))
 
+            # K2 QFQ alert containing word "持仓" MUST NOT be swallowed, and ledger_chain failure MUST alert!
+            (k2 / "reports" / "k2_order_2026-12-25.json").write_text(json.dumps({
+                "alerts": ["在途持仓 sh600001(甲) 复权警告: QFQ加载异常"],
+                "sector_warnings": [],
+                "ledger_chain": {"ok": False, "errors": ["k2_paper_nav.csv 第2行哈希链断裂"]},
+                "acceptance_gate": {"status": "ACCUMULATING"},
+            }), encoding="utf8")
+            r3 = OM.run_monitor("2026-12-25", runs_dir=runs, qfq_dir=qfq, snap_dir=snaps, k2_dir=k2, logs_dir=logs)
+            self.assertFalse(r3["healthy"])
+            self.assertFalse(r3["reports"]["caliber2"]["ok"])
+            self.assertTrue(any("复权警告" in a for a in r3["alerts"]))
+            self.assertTrue(any("账本哈希链异常" in a for a in r3["alerts"]))
+
+            # Missing PSF_V2_HTML_START or LEDGER_AUDIT_HTML_START MUST alert & NEVER claim healthy=True!
+            (k2 / "reports" / "k2_order_2026-12-25.json").write_text(json.dumps({
+                "alerts": [], "sector_warnings": [], "ledger_chain": {"ok": True, "errors": []},
+                "acceptance_gate": {"status": "ACCUMULATING"},
+            }), encoding="utf8")
+            (rdir / "report.html").write_text("<html>" + "x" * 1200 + "data:image/png</html>", encoding="utf8")
+            r4 = OM.run_monitor("2026-12-25", runs_dir=runs, qfq_dir=qfq, snap_dir=snaps, k2_dir=k2, logs_dir=logs)
+            self.assertFalse(r4["healthy"])
+            self.assertFalse(r4["reports"]["caliber1"]["ok"])
+            self.assertTrue(any("PSF_V2_HTML_START" in a for a in r4["alerts"]))
+            self.assertTrue(any("LEDGER_AUDIT_HTML_START" in a for a in r4["alerts"]))
+
     def test_missing_report_creates_and_clears_alert_file(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

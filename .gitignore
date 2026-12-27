@@ -16,8 +16,10 @@ __pycache__/
 
 # 本地复跑生成的站稳跟随图片与个人日报/持仓
 platform_stand_follow_20261225/*.png
-research-v2/quiz/blind/blind50/
 research-v2/quiz/blind/answers50.json
+research-v2/quiz/blind/blind50/.answers50_sealed.json
+research-v2/quiz/blind/blind50/.seal_key
+research-v2/quiz/blind/blind50/blind50_grade_report_*.html
 systematic_k2/reports/
 systematic_k2/ledger/
 00_fix/每日观察/

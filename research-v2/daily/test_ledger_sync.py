@@ -225,26 +225,36 @@ class TestLedgerSync(unittest.TestCase):
             self.assertEqual(aud["valid_alpha"], 0)
             self.assertEqual(aud["quarantined"], 2)
 
-            # 3. Simulate manual Excel tamper on forward_record.csv (changing decision without decision_log!)
+            # 3. Simulate subtle Excel tamper: editing ONLY decision_timing from 事后补填 to 盘前有效!
             rows = LS._read_csv(fwd_p)
+            orig_timing = rows[0]["decision_timing"]
+            rows[0]["decision_timing"] = "盘前有效"
+            LS._atomic_write_csv(fwd_p, LS.FORWARD_FIELDS, rows)
+            aud_timing = LS.audit_forward_decisions(fwd_p, log_p, sync_runs_path=runs_p, kdata_dir=root / "nokdata")
+            self.assertFalse(aud_timing["integrity_ok"])
+            self.assertEqual(aud_timing["valid_alpha"], 0)  # MUST NOT count forged timing as valid_alpha!
+            self.assertGreaterEqual(aud_timing["tampered_count"], 1)
+            rows[0]["decision_timing"] = orig_timing
+
+            # 4. Simulate manual Excel tamper on forward_record.csv (changing decision without decision_log!)
             rows[1]["decision"] = "买"
             LS._atomic_write_csv(fwd_p, LS.FORWARD_FIELDS, rows)
-            aud_t1 = LS.audit_forward_decisions(fwd_p, log_p)
+            aud_t1 = LS.audit_forward_decisions(fwd_p, log_p, sync_runs_path=runs_p, kdata_dir=root / "nokdata")
             self.assertFalse(aud_t1["integrity_ok"])
             self.assertEqual(aud_t1["tampered_count"], 1)
 
-            # 4. Simulate untimestamped manual edit (clearing decision_at while decision="买")
+            # 5. Simulate untimestamped manual edit (clearing decision_at while decision="买")
             rows[1]["decision_at"] = ""
             LS._atomic_write_csv(fwd_p, LS.FORWARD_FIELDS, rows)
-            aud_t2 = LS.audit_forward_decisions(fwd_p, log_p)
+            aud_t2 = LS.audit_forward_decisions(fwd_p, log_p, sync_runs_path=runs_p, kdata_dir=root / "nokdata")
             self.assertFalse(aud_t2["integrity_ok"])
             self.assertEqual(aud_t2["untimestamped_count"], 1)
 
-            # 5. Simulate tampering inside append-only decision_log.csv -> chain_valid MUST become False!
+            # 6. Simulate tampering inside append-only decision_log.csv -> chain_valid MUST become False!
             lrows = LS._read_csv(log_p)
             lrows[0]["decision"] = "不买"
             LS._atomic_write_csv(log_p, LS.DECISION_LOG_FIELDS, lrows)
-            aud_t3 = LS.audit_forward_decisions(fwd_p, log_p)
+            aud_t3 = LS.audit_forward_decisions(fwd_p, log_p, sync_runs_path=runs_p, kdata_dir=root / "nokdata")
             self.assertFalse(aud_t3["chain_valid"])
             self.assertFalse(aud_t3["integrity_ok"])
 
@@ -363,7 +373,25 @@ class TestLedgerSync(unittest.TestCase):
             )
             self.assertEqual(s2["gap_days"], 18)
             self.assertEqual(len(s2["uncovered_missed"]), 4)
+            self.assertEqual(len(s2["unresolved_uncovered_dates"]), 4)
             self.assertIn("超出近15日扫描窗口", s2["gap_alert"])
+
+            # Next day (normal run!): unresolved >14d gap MUST KEEP ALERTING (never goes silent after Day 1!)
+            d_next = str((pd.Timestamp(dates20[-1]) + pd.offsets.BDay(1)).date())
+            r3 = self._make_run(root, "r3", dates20 + [d_next], {
+                "cut": d_next, "platform_sig": [], "vcp_sig": [], "trough_sig": [],
+                "trough_form": [{"sym": "sh600999", "name": "*ST形成中"}],
+            })
+            s3 = LS.sync_run(
+                r3, bars_dir=bars, raw_path=raw_p, exec_path=exec_p,
+                forward_path=fwd_p, subj_path=subj_p, decision_log_path=log_p, sync_runs_path=runs_p,
+                kdata_dir=root / "nokdata", check_online=False,
+            )
+            self.assertEqual(s3["gap_days"], 0)
+            self.assertEqual(len(s3["unresolved_uncovered_dates"]), 4)
+            self.assertIn("持续未解决历史缺口", s3["gap_alert"])
+            # Also verify forming candidates ARE checked by event_risk!
+            self.assertTrue(any(e["sym"] == "sh600999" and e["risk_level"] == "高风险" for e in s3["event_risks"]))
 
     def test_coverage_error_marked_pending_verification(self):
         with tempfile.TemporaryDirectory() as td:

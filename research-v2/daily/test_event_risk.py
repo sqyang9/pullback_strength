@@ -68,6 +68,25 @@ class TestEventRisk(unittest.TestCase):
         self.assertTrue(s["degraded"])
         self.assertEqual(s["capped_skipped"], 1)
 
+    def test_notice_keyword_negations_and_blowup_detection(self):
+        # Classic A-share false positives MUST NOT trigger!
+        for benign in [
+            "关于控股股东承诺不减持公司股份的公告",
+            "关于提前终止减持计划的公告",
+            "2026年度业绩预告：预计净利润同比预增120%",
+            "关于申请撤销退市风险警示的公告",
+            "关于部分限售股暂不解禁的提示性公告",
+        ]:
+            self.assertEqual(ER.classify_notice_title(benign), [], f"False positive on: {benign}")
+
+        # Real blowup risks MUST be caught!
+        self.assertIn("高管留置/涉案", ER.classify_notice_title("关于公司董事长被留置的公告"))
+        self.assertIn("股权/账户冻结", ER.classify_notice_title("关于部分银行账户被司法冻结的公告"))
+        self.assertIn("询价转让(变相减持)", ER.classify_notice_title("股东询价转让定价情况提示性公告"))
+        self.assertIn("业绩预减/下修", ER.classify_notice_title("2026年度业绩预告修正及业绩下修公告"))
+        self.assertIn("异常停牌核查", ER.classify_notice_title("股票交易严重异常波动暨停牌核查公告"))
+        self.assertIn("减持公告", ER.classify_notice_title("关于持股5%以上股东拟减持股份的预披露公告"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

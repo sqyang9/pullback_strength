@@ -153,7 +153,7 @@ def render_case_chart(df: pd.DataFrame, end_idx: int, row: Any, case_num: int, o
     axv.set_xticklabels([f"T-{119-t}" if t < 119 else "T" for t in ticks], fontsize=8.5)
     axv.set_xlabel("距确认日交易日（右侧不显示任何未来K线）", fontsize=9)
     fig.subplots_adjust(left=0.07, right=0.98, top=0.92, bottom=0.09)
-    fig.savefig(out_path, dpi=125)
+    fig.savefig(out_path, dpi=100)
     plt.close(fig)
 
 
@@ -339,28 +339,12 @@ render();
 """
 
 
-def main():
-    ap = argparse.ArgumentParser(description="生成 50 笔真盲测图、零答案网页与加密答案封包")
-    ap.add_argument("--seed", type=int, default=20261226)
-    ap.add_argument("--no-charts", action="store_true", help="跳过重画已存在的 50 张 PNG，仅重建零答案 HTML 与加密答案封包")
-    ap.add_argument("--passphrase", default=None, help="自定义封包口令（缺省自动生成本地随机密钥存于 blind50/.seal_key）")
-    args = ap.parse_args()
-
-    LD.setup_cjk_font()
-    OUT_IMG_DIR.mkdir(parents=True, exist_ok=True)
-    d = pd.read_csv(DETAIL_CSV)
-    d = d[d["date"] >= "2017-01-01"].copy()
-    old_seen = load_old_seen_keys()
-    d = d[~d.apply(lambda r: (r["sym"], str(r["date"])[:10]) in old_seen, axis=1)].copy()
-    names = LD.load_names()
-
-    rng = np.random.default_rng(args.seed)
+def _select_cases_for_seed(d_pool: pd.DataFrame, seed: int, df_cache: dict[str, pd.DataFrame | None]) -> list[tuple[Any, int]]:
+    rng = np.random.default_rng(seed)
     targets = [("平台均衡", 20), ("VCP严格", 15), ("trough长底部", 15)]
-    df_cache: dict[str, pd.DataFrame | None] = {}
     selected = []
-
     for form, need in targets:
-        pool = d[d["form"] == form].copy()
+        pool = d_pool[d_pool["form"] == form].copy()
         perm = rng.permutation(len(pool))
         got = 0
         for idx in perm:
@@ -381,6 +365,38 @@ def main():
                 break
         if got < need:
             raise RuntimeError(f"{form} 可用样本不足: {got}/{need}")
+    return selected
+
+
+def main():
+    ap = argparse.ArgumentParser(description="生成 50 笔全新未污染真盲测图、零答案网页与加密答案封包")
+    ap.add_argument("--seed", type=int, default=20261227, help="全新随机种子（默认 20261227，避开已污染旧种子 20261226）")
+    ap.add_argument("--exclude-seeds", default="20261226", help="逗号分隔的已泄露旧种子列表，其抽中题目将被彻底排除")
+    ap.add_argument("--no-charts", action="store_true", help="跳过重画已存在的 50 张 PNG")
+    ap.add_argument("--passphrase", default=None, help="自定义封包口令（缺省自动生成本地随机密钥存于 blind50/.seal_key）")
+    args = ap.parse_args()
+
+    LD.setup_cjk_font()
+    OUT_IMG_DIR.mkdir(parents=True, exist_ok=True)
+    d = pd.read_csv(DETAIL_CSV)
+    d = d[d["date"] >= "2017-01-01"].copy()
+    old_seen = load_old_seen_keys()
+    d_after_old = d[~d.apply(lambda r: (r["sym"], str(r["date"])[:10]) in old_seen, axis=1)].copy()
+    names = LD.load_names()
+
+    df_cache: dict[str, pd.DataFrame | None] = {}
+    spoiled_keys: set[tuple[str, str]] = set()
+    for ex_s in [s.strip() for s in str(args.exclude_seeds or "").split(",") if s.strip()]:
+        ex_seed = int(ex_s)
+        if ex_seed == args.seed:
+            continue
+        prev_sel = _select_cases_for_seed(d_after_old, ex_seed, df_cache)
+        for row, _ in prev_sel:
+            spoiled_keys.add((row["sym"], str(row["date"])[:10]))
+
+    d_clean = d_after_old[~d_after_old.apply(lambda r: (r["sym"], str(r["date"])[:10]) in spoiled_keys, axis=1)].copy()
+    selected = _select_cases_for_seed(d_clean, args.seed, df_cache)
+    rng = np.random.default_rng(args.seed + 1000)
 
     order = rng.permutation(len(selected))
     answers = []
@@ -409,17 +425,17 @@ def main():
         pwd = secrets.token_urlsafe(24)
         SEAL_KEY_FILE.write_text(pwd, encoding="utf8")
 
-    sealed = seal_answers_payload(dict(seed=args.seed, n=len(answers), cases=answers), pwd)
+    sealed = seal_answers_payload(dict(seed=args.seed, n=len(answers), excluded_spoiled=len(spoiled_keys), cases=answers), pwd)
     SEALED_ANS_OUT.write_text(json.dumps(sealed, ensure_ascii=False, indent=2), encoding="utf8")
     TRAINER_HTML.write_text(build_trainer_html(answers, args.seed), encoding="utf8")
 
-    # Remove legacy plaintext answers50.json if present so no plaintext leaks remain
     if LEGACY_PLAIN_ANS.is_file():
         LEGACY_PLAIN_ANS.unlink()
 
+    new_keys = {(c["sym"], c["signal_date"]) for c in answers}
     print(
-        f"blind50 generated (zero-plaintext): {len(answers)} cases | "
-        f"trainer={TRAINER_HTML} | sealed={SEALED_ANS_OUT}",
+        f"blind50 generated (fresh seed={args.seed}, excluded_old={len(old_seen)}, excluded_spoiled={len(spoiled_keys)}, "
+        f"overlap_spoiled={len(new_keys & spoiled_keys)}): {len(answers)} cases | trainer={TRAINER_HTML}",
         flush=True,
     )
 

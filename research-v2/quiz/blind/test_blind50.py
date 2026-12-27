@@ -61,6 +61,9 @@ class TestBlind50Security(unittest.TestCase):
             disk_html = MB.TRAINER_HTML.read_text(encoding="utf8")
             self.assertNotIn("ANS_B64", disk_html)
             self.assertNotIn("outcome_60d", disk_html)
+            self.assertIn("Seed 20261227", disk_html)  # rotated away from spoiled 20261226!
+            # All 50 anonymized charts must be present on disk (tracked in repo)
+            self.assertEqual(len(list(MB.OUT_IMG_DIR.glob("case*.png"))), 50)
         self.assertFalse(MB.LEGACY_PLAIN_ANS.exists())
 
     def test_grader_refuses_incomplete_and_scores_complete(self):

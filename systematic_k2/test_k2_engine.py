@@ -97,6 +97,15 @@ class TestK2Engine(unittest.TestCase):
         self.assertEqual(by_sym["sz000001"]["action"], "跳过")
         self.assertIn("行业去重", by_sym["sz000001"]["reason"])
 
+        # UNKNOWN sector candidate MUST fail-closed as 待核验 (never bypass max_per_sector=1!)
+        scan_unk = {
+            "platform_sig": [{"sym": "sh609999", "name": "新股无行业", "date": "2026-12-25", "close": 10.0, "P": 9.5}],
+            "vcp_sig": [], "trough_sig": [],
+        }
+        res_unk = K2.extract_stock_candidates_for_cut(scan_unk, "2026-12-25", sec_map, [], 150_000.0)
+        self.assertEqual(res_unk[0]["action"], "待核验")
+        self.assertIn("UNKNOWN", res_unk[0]["reason"])
+
     def test_evaluate_open_stock_exits_stop_trailing_expiry_and_exdiv(self):
         dates_long = pd.bdate_range("2026-09-01", periods=65)
         cut = str(dates_long[-1].date())
@@ -159,6 +168,18 @@ class TestK2Engine(unittest.TestCase):
         self.assertIn("满60交易日到期", by_sym["sh600030"]["exit_reason"])
         self.assertEqual(by_sym["sh600040"]["exit_action"], "继续持有")
         self.assertTrue(by_sym["sh600040"]["exdiv_adjusted"])
+
+        # QFQ failure MUST block automated hold into 待核验!
+        def qfq_fail_loader(_sym: str, _cut: str):
+            df = pd.DataFrame({
+                "date": dates_long[-5:], "open": 10.5, "high": 10.8, "low": 10.2,
+                "close": 10.6, "prev_close": 10.5,
+            })
+            return df, {}, "QFQ加载异常(JSONDecodeError)"
+
+        ex_fail = K2.evaluate_open_stock_exits([positions[0]], cut, price_loader=qfq_fail_loader)
+        self.assertEqual(ex_fail[0]["exit_action"], "待核验")
+        self.assertIn("阻断自动持仓判定", ex_fail[0]["exit_reason"])
 
     def test_ledger_idempotency_and_paper_nav_settlement(self):
         with tempfile.TemporaryDirectory() as td:
@@ -254,8 +275,50 @@ class TestK2Engine(unittest.TestCase):
             rows = K2.load_csv_rows(np_)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["nav_core_db"], "1.0")
+            self.assertEqual(rows[0]["nav_bh_eq"], "1.0")
             self.assertEqual(rows[0]["gap_days"], "0")
             self.assertEqual(rows[0]["engine_hash"], "abc")
+            # Audited migration must create backup + migration log + valid row_hash chain!
+            self.assertTrue(len(list(Path(td).glob("k2_paper_nav.pre_migrate_*.bak"))) == 1)
+            self.assertTrue((Path(td) / "schema_migrations.log").is_file())
+            self.assertTrue(K2.verify_k2_ledger_chain(np_, K2.PAPER_NAV_COLS, "date")["ok"])
+            # Refuses any silent rewrite once row_hash exists!
+            with self.assertRaises(RuntimeError):
+                K2.ensure_csv_schema(np_, K2.PAPER_NAV_COLS + ["extra_col"])
+
+    def test_nav_bh_eq_daily_rebalanced_and_ledger_tamper_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            sp, np_ = Path(td) / "sig.csv", Path(td) / "nav.csv"
+            # Day 1: 510500 +10%, 512100 -10% -> daily-rebalanced 50/50 return = 0% (nav_bh_eq=1.0)
+            # Day 2: 510500 +10%, 512100 +10% -> daily-rebalanced 50/50 return = +10% (nav_bh_eq=1.10)
+            h5 = pd.DataFrame([
+                dict(date_str="2026-12-23", open=10.0, close=10.0, prev_close=10.0),
+                dict(date_str="2026-12-24", open=10.0, close=11.0, prev_close=10.0),
+                dict(date_str="2026-12-25", open=11.0, close=12.1, prev_close=11.0),
+            ])
+            h10 = pd.DataFrame([
+                dict(date_str="2026-12-23", open=10.0, close=10.0, prev_close=10.0),
+                dict(date_str="2026-12-24", open=10.0, close=9.0, prev_close=10.0),
+                dict(date_str="2026-12-25", open=9.0, close=9.9, prev_close=9.0),
+            ])
+            h3 = pd.DataFrame([
+                dict(date_str="2026-12-23", open=10.0, close=10.0, prev_close=10.0),
+                dict(date_str="2026-12-24", open=10.0, close=10.0, prev_close=10.0),
+                dict(date_str="2026-12-25", open=10.0, close=10.0, prev_close=10.0),
+            ])
+            hists = {"sh510500": h5, "sh512100": h10, "sh510300": h3}
+            K2.settle_paper_nav(sp, np_, "2026-12-23", {}, "h1", etf_histories=hists)
+            K2.append_signal_ledger(sp, {"signal_date": "2026-12-23", "w_core": 0.0, "w_nonc": 0.0})
+            K2.settle_paper_nav(sp, np_, "2026-12-24", {}, "h1", etf_histories=hists)
+            K2.append_signal_ledger(sp, {"signal_date": "2026-12-24", "w_core": 0.0, "w_nonc": 0.0})
+            K2.settle_paper_nav(sp, np_, "2026-12-25", {}, "h1", etf_histories=hists)
+            rows = K2.load_csv_rows(np_)
+            self.assertAlmostEqual(float(rows[-1]["nav_bh_eq"]), 1.10, places=5)
+            self.assertTrue(K2.verify_k2_ledgers(sp, np_)["ok"])
+            # Tamper 1 cell in paper_nav -> chain verification MUST fail!
+            txt = np_.read_text(encoding="utf-8-sig").replace("1.1", "1.99", 1)
+            np_.write_text(txt, encoding="utf-8-sig")
+            self.assertFalse(K2.verify_k2_ledgers(sp, np_)["ok"])
 
     def test_acceptance_gate_accumulating_pass_and_fail_demote(self):
         # 1. Early (<12m & <20 switches) -> ACCUMULATING

@@ -188,7 +188,7 @@ def render_markdown(ctx: dict) -> str:
         last_n = nav_rows[-1]
         tot_turn_core = sum(float(r.get("turn_core", 0) or 0) for r in nav_rows)
         tot_turn_db = sum(float(r.get("turn_db", 0) or 0) for r in nav_rows)
-        nav_bh_eq = 0.5 * float(last_n["nav_bh_510500"]) + 0.5 * float(last_n["nav_bh_512100"])
+        nav_bh_eq = float(last_n["nav_bh_eq"]) if str(last_n.get("nav_bh_eq", "")).strip() else (1.0 + gate["ret_bh_eq_pct"] / 100.0)
         lines += [
             f"已累计前瞻交易日：**{len(nav_rows)} 天**（起点 `{nav_rows[0]['date']}` = 1.0000，最新结算 `{last_n['date']}`，累计缺口天数：`{len(ctx['nav_gaps'])}`）：",
             "",
@@ -328,7 +328,7 @@ def render_html(md_text: str, ctx: dict) -> str:
     nav_html = ""
     if ctx["paper_nav_rows"]:
         ln = ctx["paper_nav_rows"][-1]
-        nav_bh_eq = 0.5 * float(ln["nav_bh_510500"]) + 0.5 * float(ln["nav_bh_512100"])
+        nav_bh_eq = float(ln["nav_bh_eq"]) if str(ln.get("nav_bh_eq", "")).strip() else (1.0 + gate["ret_bh_eq_pct"] / 100.0)
         tot_tc = sum(float(r.get("turn_core", 0) or 0) for r in ctx["paper_nav_rows"])
         tot_tdb = sum(float(r.get("turn_db", 0) or 0) for r in ctx["paper_nav_rows"])
         nav_html = f"""
@@ -580,6 +580,10 @@ def run_daily(run_dir: Path | None = None, capital: float = 300_000.0,
         sig_status = K2.append_signal_ledger(sig_ledger_path, sig_row)
 
     paper_nav_rows = K2.load_csv_rows(nav_ledger_path)
+    ledger_chain = K2.verify_k2_ledgers(sig_ledger_path, nav_ledger_path) if not no_ledger else dict(ok=True, errors=[])
+    if not ledger_chain["ok"]:
+        for cerr in ledger_chain["errors"]:
+            alerts.append(f"账本哈希链异常：{cerr}")
     nav_gaps = K2.inspect_nav_gaps(paper_nav_rows)
     acceptance_gate = K2.evaluate_acceptance_gate(paper_nav_rows)
     prev_w_core = float(paper_nav_rows[-1]["w_core_exec"]) if paper_nav_rows else None
@@ -611,7 +615,7 @@ def run_daily(run_dir: Path | None = None, capital: float = 300_000.0,
         stock_exits=stock_exits, stock_candidates=stock_candidates,
         open_positions=open_positions, sector_warnings=sector_warnings,
         paper_nav_rows=paper_nav_rows, nav_gaps=nav_gaps,
-        acceptance_gate=acceptance_gate, alerts=alerts,
+        ledger_chain=ledger_chain, acceptance_gate=acceptance_gate, alerts=alerts,
         engine_hash=eng_hash, sig_status=sig_status, nav_status=nav_status,
     )
 
